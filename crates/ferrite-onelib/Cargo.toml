@@ -1,0 +1,16 @@
+[package]
+name = "ferrite-onelib"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ferrite-types.workspace = true
+rusqlite.workspace = true
+flate2.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "ferrite-dsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ferrite-types.workspace = true
+symphonia.workspace = true
+rustfft.workspace = true
+hound.workspace = true
+blake3.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

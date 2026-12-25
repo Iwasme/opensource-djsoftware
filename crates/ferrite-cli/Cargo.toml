@@ -1,0 +1,21 @@
+[package]
+name = "ferrite-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ferrite"
+path = "src/main.rs"
+
+[dependencies]
+ferrite-types.workspace = true
+ferrite-pdb.workspace = true
+ferrite-anlz.workspace = true
+ferrite-onelib.workspace = true
+ferrite-dsp.workspace = true
+ferrite-library.workspace = true
+ferrite-sync.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true

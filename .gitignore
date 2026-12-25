@@ -1,0 +1,19 @@
+# Rust & Tauri build artifacts
+/target/
+/src-tauri/target/
+/src-tauri/gen/
+
+# Frontend dependencies & build bundle
+/ui/node_modules/
+/ui/dist/
+
+# Local runtime SQLite DB, demo WAV masters, and virtual USB stick
+/ferrite-data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.ferrite.tmp
+
+# OS metadata
+.DS_Store
+Thumbs.db

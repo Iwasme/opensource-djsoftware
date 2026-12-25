@@ -1,0 +1,20 @@
+[package]
+name = "ferrite-library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ferrite-types.workspace = true
+ferrite-dsp.workspace = true
+rusqlite.workspace = true
+quick-xml.workspace = true
+urlencoding.workspace = true
+chrono.workspace = true
+blake3.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
