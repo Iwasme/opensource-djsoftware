@@ -1,0 +1,218 @@
+@import "tailwindcss";
+@import "./styles/kobra.css";
+@config "../tailwind.config.ts";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --radius-sm: calc(var(--radius) * 0.65);
+  --radius-md: calc(var(--radius) * 0.85);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.35);
+  --radius-2xl: calc(var(--radius) * 1.75);
+  --radius-3xl: calc(var(--radius) * 2.25);
+  --radius-4xl: calc(var(--radius) * 2.5);
+  --color-error: hsl(var(--destructive));
+  --color-info: hsl(var(--accent-ink));
+  --color-sidebar: hsl(var(--sidebar-background));
+}
+
+@theme {
+  --default-ring-width: 3px;
+}
+
+@layer base {
+  :root {
+    --font-sans: "Manrope", ui-sans-serif, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    --font-code: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    --font-mono: var(--font-sans);
+
+    /* Kobra Design Eng House Curves */
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+    --ease-exit: cubic-bezier(0.4, 0, 0.6, 1);
+    --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+    --ease-swap: cubic-bezier(0.2, 0, 0, 1);
+
+    /* Kobra Light Theme — crisp untinted Apple / Linear surfaces */
+    --background: 0 0% 98.6%;
+    --foreground: 0 0% 5.5%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 0 0% 5.5%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 0% 5.5%;
+
+    --primary: 0 0% 7%;
+    --primary-foreground: 0 0% 98.5%;
+    --primary-glow: 215 90% 60%;
+
+    --secondary: 0 0% 95.2%;
+    --secondary-foreground: 0 0% 8%;
+
+    --muted: 0 0% 94.8%;
+    --muted-foreground: 0 0% 38%;
+
+    --accent: 0 0% 94.4%;
+    --accent-foreground: 0 0% 7%;
+    --accent-ink: 212 100% 42%;
+
+    --destructive: 357 92% 48%;
+    --destructive-foreground: 0 0% 98.5%;
+
+    --warning: 34 95% 38%;
+    --warning-foreground: 0 0% 100%;
+
+    --success: 146 78% 29%;
+    --success-foreground: 0 0% 100%;
+
+    --border: 0 0% 90.8%;
+    --border-strong: 0 0% 82.5%;
+    --input: 0 0% 89.2%;
+    --ring: 0 0% 62%;
+
+    --radius: 0.5rem;
+
+    --sidebar-background: 0 0% 97.2%;
+    --sidebar-foreground: 0 0% 34%;
+    --sidebar-primary: 0 0% 7%;
+    --sidebar-primary-foreground: 0 0% 98.5%;
+    --sidebar-accent: 0 0% 93.4%;
+    --sidebar-accent-foreground: 0 0% 6%;
+    --sidebar-border: 0 0% 90.8%;
+    --sidebar-ring: 0 0% 62%;
+
+    --shadow-ring:
+      0 0 0 1px rgb(0 0 0 / 0.055),
+      0 1px 2px -1px rgb(0 0 0 / 0.05),
+      0 2px 6px 0 rgb(0 0 0 / 0.035);
+    --shadow-float:
+      0 0 0 1px rgb(0 0 0 / 0.06),
+      0 6px 16px -4px rgb(0 0 0 / 0.08),
+      0 16px 36px -8px rgb(0 0 0 / 0.09);
+  }
+
+  .dark {
+    /* Kobra Dark Theme — pure untinted obsidian studio surfaces */
+    --background: 0 0% 6.4%;
+    --foreground: 0 0% 96.5%;
+
+    --card: 0 0% 9.2%;
+    --card-foreground: 0 0% 96.5%;
+
+    --popover: 0 0% 11.4%;
+    --popover-foreground: 0 0% 96.5%;
+
+    --primary: 0 0% 94%;
+    --primary-foreground: 0 0% 7%;
+
+    --secondary: 0 0% 13.8%;
+    --secondary-foreground: 0 0% 95%;
+
+    --muted: 0 0% 13.5%;
+    --muted-foreground: 0 0% 62%;
+
+    --accent: 0 0% 14.5%;
+    --accent-foreground: 0 0% 97%;
+    --accent-ink: 210 95% 74%;
+
+    --destructive: 358 95% 66%;
+    --destructive-foreground: 0 0% 8%;
+
+    --warning: 37 86% 65%;
+    --warning-foreground: 0 0% 8%;
+
+    --success: 144 62% 62%;
+    --success-foreground: 0 0% 8%;
+
+    --border: 0 0% 15.2%;
+    --border-strong: 0 0% 23%;
+    --input: 0 0% 17.5%;
+    --ring: 0 0% 46%;
+
+    --sidebar-background: 0 0% 5.2%;
+    --sidebar-foreground: 0 0% 64%;
+    --sidebar-primary: 0 0% 94%;
+    --sidebar-primary-foreground: 0 0% 7%;
+    --sidebar-accent: 0 0% 12.2%;
+    --sidebar-accent-foreground: 0 0% 97%;
+    --sidebar-border: 0 0% 13.5%;
+    --sidebar-ring: 0 0% 46%;
+
+    --shadow-ring: 0 0 0 1px rgb(255 255 255 / 0.075);
+    --shadow-float:
+      0 0 0 1px rgb(255 255 255 / 0.09),
+      0 12px 32px -6px rgb(0 0 0 / 0.55),
+      0 4px 10px -2px rgb(0 0 0 / 0.35);
+  }
+}
+
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop {
+    border-color: hsl(var(--border));
+  }
+
+  html {
+    font-family: var(--font-sans);
+    color-scheme: light;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--border-strong)) transparent;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  /* Suppress color smearing during theme switch (better-ui rule) */
+  html.theme-switching *,
+  html.theme-switching *::before,
+  html.theme-switching *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+
+  body {
+    background-color: hsl(var(--background));
+    color: hsl(var(--foreground));
+    text-rendering: optimizeLegibility;
+    overflow: hidden;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+    user-select: none;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  pre,
+  code,
+  kbd,
+  samp {
+    font-family: var(--font-code);
+  }
+}
+
+.card-ring {
+  box-shadow: var(--shadow-ring);
+}
+
+.float-surface {
+  box-shadow: var(--shadow-float);
+}

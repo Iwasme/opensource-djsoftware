@@ -1,23 +1,50 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { toast } from "sonner";
 import {
-  CheckCircle2,
+  Check,
   Disc3,
-  FolderOpen,
-  HardDriveDownload,
+  Folder,
+  HardDrive,
   ListMusic,
+  Moon,
+  MoreHorizontal,
   Pause,
   Play,
   Plus,
-  Radio,
-  RotateCcw,
+  Repeat,
   Search,
-  ShieldCheck,
-  Sliders,
-  Sparkles,
-  Trash2,
+  SlidersHorizontal,
+  Star,
+  Sun,
   Upload,
-  Zap,
 } from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Kbd } from "@/components/ui/kbd";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Switch } from "@/components/ui/switch";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+
 import { FerriteApi } from "./api";
 import {
   CAMELOT_MAP,
@@ -25,7 +52,6 @@ import {
   COLOR_ID_MAP,
   isHarmonicCamelotMatch,
   type CuePoint,
-  type LibraryStats,
   type PlaylistNode,
   type Track,
   type TrackColorName,
@@ -50,53 +76,108 @@ function formatTimecode(ms: number): string {
   const clamped = Math.max(0, Math.floor(ms));
   const mins = Math.floor(clamped / 60000);
   const secs = Math.floor((clamped % 60000) / 1000);
-  const millis = clamped % 1000;
+  const centis = Math.floor((clamped % 1000) / 10);
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(
-    millis
-  ).padStart(3, "0")}`;
+    centis
+  ).padStart(2, "0")}`;
 }
 
 function formatDurationShort(secs: number): string {
   const m = Math.floor(secs / 60);
   const s = secs % 60;
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function SleeveArtwork({ track, size = 44 }: { track: Track | null; size?: number }) {
+  const accent = track ? COLOR_HEX[track.color] : "#71717a";
+  const hueShift = ((track?.id ?? 1) * 47) % 360;
+  return (
+    <div
+      className="relative shrink-0 overflow-hidden rounded-xl outline -outline-offset-1 outline-black/10 dark:outline-white/10"
+      style={{
+        width: size,
+        height: size,
+        background: `radial-gradient(circle at 28% 24%, ${accent}44, transparent 62%), radial-gradient(circle at 78% 82%, hsl(${hueShift} 65% 48% / 0.28), transparent 58%), #121317`,
+      }}
+    >
+      <div className="absolute inset-[18%] rounded-full border border-white/12" />
+      <div className="absolute inset-[34%] rounded-full border border-white/18 bg-black/35" />
+      <div
+        className="absolute top-1/2 left-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full"
+        style={{ backgroundColor: accent }}
+      />
+    </div>
+  );
+}
+
+function IconSwap({
+  stateKey,
+  children,
+}: {
+  stateKey: string;
+  children: React.ReactNode;
+}) {
+  const reduceMotion = useReducedMotion();
+  return (
+    <span className="relative inline-grid place-items-center">
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.span
+          key={stateKey}
+          initial={
+            reduceMotion
+              ? { opacity: 0 }
+              : { opacity: 0, scale: 0.5, filter: "blur(4px)" }
+          }
+          animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
+          exit={
+            reduceMotion
+              ? { opacity: 0 }
+              : { opacity: 0, scale: 0.5, filter: "blur(4px)" }
+          }
+          transition={{ type: "spring", duration: 0.26, bounce: 0 }}
+          className="inline-flex items-center justify-center"
+        >
+          {children}
+        </motion.span>
+      </AnimatePresence>
+    </span>
+  );
 }
 
 export const App: React.FC = () => {
-  const [stats, setStats] = useState<LibraryStats | null>(null);
+  const reduceMotion = useReducedMotion();
+
+  const [isDark, setIsDark] = useState(true);
   const [tracks, setTracks] = useState<Track[]>([]);
   const [playlists, setPlaylists] = useState<PlaylistNode[]>([]);
   const [usbVolumes, setUsbVolumes] = useState<UsbVolumeCandidate[]>([]);
   const [activeTrack, setActiveTrack] = useState<Track | null>(null);
 
-  // Filters & Crate navigation
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<number | null>(null);
+  const [harmonicOnly, setHarmonicOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [harmonicLock, setHarmonicLock] = useState(false);
 
-  // Deck Transport & Pitch State
   const [isPlaying, setIsPlaying] = useState(false);
   const [playheadMs, setPlayheadMs] = useState(0);
-  const [pitchPct, setPitchPct] = useState(0); // -16 .. +16
-  const [zoom, setZoom] = useState(2.0);
+  const [pitchPct, setPitchPct] = useState(0);
+  const [zoom, setZoom] = useState(2.2);
   const [quantizeSnap, setQuantizeSnap] = useState(true);
   const [activeLoop, setActiveLoop] = useState<{ startMs: number; endMs: number } | null>(null);
 
-  // Modals & Drawers
-  const [showUsbModal, setShowUsbModal] = useState(false);
-  const [showImportModal, setShowImportModal] = useState(false);
+  const [showUsbDialog, setShowUsbDialog] = useState(false);
+  const [showImportDialog, setShowImportDialog] = useState(false);
+  const [cratePopoverOpen, setCratePopoverOpen] = useState(false);
+  const [newCrateName, setNewCrateName] = useState("");
+
   const [usbTargetPath, setUsbTargetPath] = useState("");
-  const [usbDeviceName, setUsbDeviceName] = useState("FERRITE-CLUB");
+  const [usbDeviceName, setUsbDeviceName] = useState("CLUB_MAIN_A");
   const [usbAllowFlac, setUsbAllowFlac] = useState(true);
   const [usbIncludeOneLib, setUsbIncludeOneLib] = useState(true);
   const [usbBusy, setUsbBusy] = useState(false);
+  const [auditBusy, setAuditBusy] = useState(false);
   const [exportReport, setExportReport] = useState<UsbExportReport | null>(null);
   const [healthReport, setHealthReport] = useState<UsbHealthReport | null>(null);
-  const [statusBanner, setStatusBanner] = useState<string>(
-    "ENGINE READY // DUAL-FORMAT CDJ-3000 + ONELIBRARY SQLCIPHER COMPILER"
-  );
 
-  const [newCrateName, setNewCrateName] = useState("");
   const [importAudioInput, setImportAudioInput] = useState("");
   const [importXmlInput, setImportXmlInput] = useState("");
 
@@ -104,45 +185,52 @@ export const App: React.FC = () => {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastFrameTimeRef = useRef<number>(performance.now());
+  const playheadMsRef = useRef(0);
   const synthCtxRef = useRef<AudioContext | null>(null);
   const nextSynthBeatRef = useRef<number>(-1);
 
-  // Bootstrap studio state
+  const toggleTheme = () => {
+    const root = document.documentElement;
+    root.classList.add("theme-switching");
+    const nextDark = !isDark;
+    root.classList.toggle("dark", nextDark);
+    setIsDark(nextDark);
+    void root.offsetHeight;
+    requestAnimationFrame(() => {
+      root.classList.remove("theme-switching");
+    });
+  };
+
   useEffect(() => {
     FerriteApi.bootstrap()
       .then((payload) => {
-        setStats(payload.stats);
         setTracks(payload.tracks);
         setPlaylists(payload.playlists);
         setUsbVolumes(payload.usb_volumes);
-        if (payload.usb_volumes.length > 0) {
+        if (payload.usb_volumes[0]) {
           setUsbTargetPath(payload.usb_volumes[0].path);
+          setUsbDeviceName(payload.usb_volumes[0].name);
         }
         if (payload.active_track) {
           setActiveTrack(payload.active_track);
         }
       })
-      .catch((err) => setStatusBanner(`BOOTSTRAP ERROR: ${String(err)}`));
+      .catch((err) => toast.error(`Unable to open library: ${String(err)}`));
   }, []);
 
-  // Load real audio data URL into HTMLAudioElement when active track changes
   useEffect(() => {
     if (!activeTrack) return;
     let cancelled = false;
     FerriteApi.loadTrackAudioDataUrl(activeTrack.id)
       .then((dataUrl) => {
-        if (cancelled) return;
-        if (dataUrl) {
-          if (!audioElRef.current) {
-            audioElRef.current = new Audio();
-          }
-          audioElRef.current.src = dataUrl;
-          audioElRef.current.playbackRate = 1 + pitchPct / 100;
+        if (cancelled || !dataUrl) return;
+        if (!audioElRef.current) {
+          audioElRef.current = new Audio();
         }
+        audioElRef.current.src = dataUrl;
+        audioElRef.current.playbackRate = 1 + pitchPct / 100;
       })
-      .catch(() => {
-        // Fallback synthetic clock runs seamlessly if audio file path is virtual
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -154,7 +242,34 @@ export const App: React.FC = () => {
     }
   }, [pitchPct]);
 
-  // 120Hz High-Precision Transport & Loop Playhead Clock
+  useEffect(() => {
+    playheadMsRef.current = playheadMs;
+  }, [playheadMs]);
+
+  function triggerAnalogPulse(isDownbeat: boolean) {
+    try {
+      if (!synthCtxRef.current) {
+        synthCtxRef.current = new AudioContext();
+      }
+      const ctx = synthCtxRef.current;
+      if (ctx.state === "suspended") void ctx.resume();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      const t0 = ctx.currentTime;
+      osc.frequency.setValueAtTime(isDownbeat ? 132 : 104, t0);
+      osc.frequency.exponentialRampToValueAtTime(45, t0 + 0.11);
+      gain.gain.setValueAtTime(isDownbeat ? 0.22 : 0.14, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.15);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.16);
+    } catch {
+      // Ignore autoplay guard
+    }
+  }
+
   useEffect(() => {
     if (!isPlaying || !activeTrack) {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
@@ -174,21 +289,18 @@ export const App: React.FC = () => {
       if (audio && audio.src && !audio.paused && !Number.isNaN(audio.currentTime)) {
         nextMs = audio.currentTime * 1000;
       } else {
-        nextMs = playheadMs + dt * rate;
-        // Trigger subtle WebAudio analog kick pulse on beats when running in pure browser fallback
+        nextMs = playheadMsRef.current + dt * rate;
         const beatMs = 60000 / Math.max(60, activeTrack.bpm);
         const curBeat = Math.floor((nextMs - activeTrack.first_beat_ms) / beatMs);
         if (curBeat !== nextSynthBeatRef.current && curBeat >= 0) {
           nextSynthBeatRef.current = curBeat;
-          triggerBrowserFallbackPulse(curBeat % 4 === 0);
+          triggerAnalogPulse(curBeat % 4 === 0);
         }
       }
 
       if (activeLoop && nextMs >= activeLoop.endMs) {
         nextMs = activeLoop.startMs;
-        if (audio && audio.src) {
-          audio.currentTime = activeLoop.startMs / 1000;
-        }
+        if (audio && audio.src) audio.currentTime = activeLoop.startMs / 1000;
       } else if (nextMs >= durationMs) {
         nextMs = 0;
         setIsPlaying(false);
@@ -208,35 +320,6 @@ export const App: React.FC = () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
   }, [isPlaying, activeTrack, pitchPct, activeLoop]);
-
-  const playheadMsRef = useRef(0);
-  useEffect(() => {
-    playheadMsRef.current = playheadMs;
-  }, [playheadMs]);
-
-  function triggerBrowserFallbackPulse(isDownbeat: boolean) {
-    try {
-      if (!synthCtxRef.current) {
-        synthCtxRef.current = new AudioContext();
-      }
-      const ctx = synthCtxRef.current;
-      if (ctx.state === "suspended") ctx.resume();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      const t0 = ctx.currentTime;
-      osc.frequency.setValueAtTime(isDownbeat ? 135 : 105, t0);
-      osc.frequency.exponentialRampToValueAtTime(46, t0 + 0.11);
-      gain.gain.setValueAtTime(isDownbeat ? 0.24 : 0.16, t0);
-      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.15);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t0);
-      osc.stop(t0 + 0.16);
-    } catch {
-      // Ignore autoplay restrictions
-    }
-  }
 
   const seekToMs = useCallback(
     (targetMs: number) => {
@@ -279,33 +362,36 @@ export const App: React.FC = () => {
   );
 
   const selectTrackForDeck = async (trackId: number) => {
+    if (activeTrack?.id === trackId) return;
     const wasPlaying = isPlaying;
-    if (audioElRef.current) {
-      audioElRef.current.pause();
-    }
+    audioElRef.current?.pause();
     setIsPlaying(false);
     setActiveLoop(null);
     const full = await FerriteApi.loadDeckTrack(trackId);
     setActiveTrack(full);
     setPlayheadMs(full.first_beat_ms || 0);
+    playheadMsRef.current = full.first_beat_ms || 0;
     if (wasPlaying) {
-      setTimeout(() => togglePlay(), 60);
+      setTimeout(() => togglePlay(), 50);
     }
   };
 
   const syncUpdatedTrack = (updated: Track) => {
     setActiveTrack(updated);
-    setTracks((prev) => prev.map((t) => (t.id === updated.id ? { ...updated, waveform: null } : t)));
+    setTracks((prev) =>
+      prev.map((t) => (t.id === updated.id ? { ...updated, waveform: t.waveform } : t))
+    );
   };
 
   const handleHotCuePad = async (padNum: number, shiftDelete: boolean) => {
     if (!activeTrack) return;
+    const letter = String.fromCharCode(64 + padNum);
     const existing = activeTrack.cues.find((c) => c.hot_cue === padNum);
 
     if (shiftDelete && existing) {
       const updated = await FerriteApi.deleteCuePoint(activeTrack.id, existing.id);
       syncUpdatedTrack(updated);
-      setStatusBanner(`CLEARED HOT CUE ${String.fromCharCode(64 + padNum)}`);
+      toast(`Cleared cue ${letter}`);
       return;
     }
 
@@ -326,55 +412,52 @@ export const App: React.FC = () => {
       hot_cue: padNum,
       time_ms: snapped,
       loop_end_ms: null,
-      comment: `CUE ${String.fromCharCode(64 + padNum)}`,
+      comment: "",
       color_id: COLOR_ID_MAP[colorName],
       loop_beats: 0,
     });
     syncUpdatedTrack(updated);
-    setStatusBanner(
-      `LOCKED HOT CUE ${String.fromCharCode(64 + padNum)} @ ${formatTimecode(snapped)}`
-    );
+    toast(`Cue ${letter} set at ${formatTimecode(snapped)}`);
   };
 
-  const handleSetMemoryCueOrLoop = async (asFourBeatLoop: boolean) => {
+  const handleSetMemoryOrLoop = async (asFourBeatLoop: boolean) => {
     if (!activeTrack) return;
+    if (asFourBeatLoop && activeLoop) {
+      setActiveLoop(null);
+      return;
+    }
     const startMs = snapToBeatGrid(playheadMsRef.current);
     const beatMs = 60000 / Math.max(60, activeTrack.bpm);
     const endMs = asFourBeatLoop ? Math.round(startMs + beatMs * 4) : null;
-
     if (asFourBeatLoop && endMs) {
-      if (activeLoop) {
-        setActiveLoop(null);
-        setStatusBanner("4-BEAT QUANTIZED LOOP EXIT");
-        return;
-      }
       setActiveLoop({ startMs, endMs });
     }
-
     const updated = await FerriteApi.setCuePoint({
       track_id: activeTrack.id,
       hot_cue: 0,
       time_ms: startMs,
       loop_end_ms: endMs,
-      comment: asFourBeatLoop ? "4-BEAT LOOP" : "MEM CUE",
+      comment: asFourBeatLoop ? "4B" : "",
       color_id: asFourBeatLoop ? COLOR_ID_MAP.Orange : COLOR_ID_MAP.Aqua,
       loop_beats: asFourBeatLoop ? 4 : 0,
     });
     syncUpdatedTrack(updated);
-    setStatusBanner(
+    toast(
       asFourBeatLoop
-        ? `SAVED & ACTIVATED 4-BEAT LOOP @ ${formatTimecode(startMs)}`
-        : `SAVED MEMORY CUE @ ${formatTimecode(startMs)}`
+        ? `4-beat loop set at ${formatTimecode(startMs)}`
+        : `Memory cue saved at ${formatTimecode(startMs)}`
     );
   };
 
-  const handleBeatGridAdjust = async (action: "slip-left" | "slip-right" | "set-here" | "half" | "double") => {
+  const handleBeatGridAdjust = async (
+    action: "slip-left" | "slip-right" | "set-here" | "half" | "double"
+  ) => {
     if (!activeTrack) return;
     let nextBpm = activeTrack.bpm;
     let nextFirst = activeTrack.first_beat_ms;
 
     if (action === "slip-left") nextFirst = Math.max(0, nextFirst - 5);
-    if (action === "slip-right") nextFirst = nextFirst + 5;
+    if (action === "slip-right") nextFirst += 5;
     if (action === "set-here") nextFirst = Math.round(playheadMsRef.current);
     if (action === "half") nextBpm = Number((nextBpm / 2).toFixed(2));
     if (action === "double") nextBpm = Number((nextBpm * 2).toFixed(2));
@@ -385,15 +468,15 @@ export const App: React.FC = () => {
       first_beat_ms: nextFirst,
     });
     syncUpdatedTrack(updated);
-    setStatusBanner(`BEATGRID UPDATED // ${nextBpm.toFixed(2)} BPM // 1.1 @ ${nextFirst}ms`);
   };
 
-  // Global Pro-DJ Keyboard Workflow
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-
+      if (tag === "INPUT" || tag === "TEXTAREA") {
+        if (e.key === "Escape") (e.target as HTMLElement).blur();
+        return;
+      }
       if (e.code === "Space") {
         e.preventDefault();
         togglePlay();
@@ -405,800 +488,986 @@ export const App: React.FC = () => {
         setIsPlaying(false);
         audioElRef.current?.pause();
       } else if (e.key === "l" || e.key === "L") {
-        handleSetMemoryCueOrLoop(true);
+        void handleSetMemoryOrLoop(true);
       } else if (e.key >= "1" && e.key <= "8") {
-        const pad = Number(e.key);
-        handleHotCuePad(pad, e.shiftKey);
+        void handleHotCuePad(Number(e.key), e.shiftKey);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [togglePlay, seekToMs, activeTrack]);
 
-  // Filtered tracks view
   const visibleTracks = useMemo(() => {
     let list = tracks;
     if (selectedPlaylistId !== null) {
       const pl = playlists.find((p) => p.id === selectedPlaylistId);
       if (pl && !pl.is_folder) {
-        const idOrder = new Map(pl.track_ids.map((id, idx) => [id, idx]));
+        const order = new Map(pl.track_ids.map((id, idx) => [id, idx]));
         list = list
-          .filter((t) => idOrder.has(t.id))
-          .sort((a, b) => (idOrder.get(a.id) ?? 0) - (idOrder.get(b.id) ?? 0));
+          .filter((t) => order.has(t.id))
+          .sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
       }
     }
-    if (harmonicLock && activeTrack?.key) {
+
+    if (harmonicOnly && activeTrack?.key) {
       list = list.filter((t) => isHarmonicCamelotMatch(t.key?.id, activeTrack.key?.id));
     }
+
     const q = searchQuery.trim().toLowerCase();
     if (q) {
       const tokens = q.split(/\s+/);
       list = list.filter((t) => {
         const keyTxt = t.key ? CAMELOT_MAP[t.key.id]?.camelot ?? "" : "";
         const hay =
-          `${t.title} ${t.artist} ${t.album} ${t.label} ${t.genre} ${keyTxt} ${t.tags.join(" ")}`.toLowerCase();
+          `${t.title} ${t.artist} ${t.album} ${t.label} ${t.genre} ${keyTxt}`.toLowerCase();
         return tokens.every((tok) => hay.includes(tok));
       });
     }
     return list;
-  }, [tracks, playlists, selectedPlaylistId, harmonicLock, activeTrack?.key, searchQuery]);
+  }, [tracks, playlists, selectedPlaylistId, harmonicOnly, activeTrack?.key, searchQuery]);
+
+  const openUsbSyncForVolume = async (vol?: UsbVolumeCandidate) => {
+    const targets = await FerriteApi.listUsbTargets();
+    setUsbVolumes(targets);
+    const chosen = vol ?? targets[0];
+    if (chosen) {
+      setUsbTargetPath(chosen.path);
+      setUsbDeviceName(chosen.name);
+    }
+    setShowUsbDialog(true);
+  };
 
   const handleRunUsbExport = async () => {
-    if (!usbTargetPath.trim()) return;
+    if (!usbTargetPath.trim() || usbBusy) return;
     setUsbBusy(true);
     setHealthReport(null);
     try {
       const rep = await FerriteApi.exportCdjUsb(usbTargetPath, {
-        device_name: usbDeviceName || "FERRITE-USB",
+        device_name: usbDeviceName || "CLUB_USB",
         allow_flac: usbAllowFlac,
         include_onelibrary: usbIncludeOneLib,
         selected_playlist_ids: null,
       });
       setExportReport(rep);
-      setStatusBanner(
-        `USB COMPILED & PRE-FLIGHT VERIFIED IN ${rep.elapsed_ms}ms // ${rep.pdb_pages_verified} PDB PAGES + ONELIBRARY SQLCIPHER OK`
-      );
+      toast.success(`Synced ${rep.tracks_exported} tracks to ${usbDeviceName}`);
     } catch (err) {
-      setStatusBanner(`USB EXPORT ERROR: ${String(err)}`);
+      toast.error(`Sync failed: ${String(err)}`);
     } finally {
       setUsbBusy(false);
     }
   };
 
   const handleRunUsbAudit = async () => {
-    if (!usbTargetPath.trim()) return;
-    setUsbBusy(true);
+    if (!usbTargetPath.trim() || auditBusy) return;
+    setAuditBusy(true);
     try {
       const rep = await FerriteApi.auditCdjUsb(usbTargetPath);
       setHealthReport(rep);
-      setStatusBanner(
-        rep.healthy
-          ? `COLD-DISK USB AUDIT PASSED // 0 CORRUPTION ACROSS ${rep.pdb_tracks} TRACKS & ${rep.anlz_verified_count} ANLZ FILES`
-          : `USB AUDIT DETECTED ${rep.issues.length} ISSUE(S)`
-      );
+      if (rep.healthy) {
+        toast.success(`${usbDeviceName} passed integrity check`);
+      } else {
+        toast.warning(`${rep.issues.length} issue(s) found on drive`);
+      }
     } catch (err) {
-      setStatusBanner(`USB AUDIT ERROR: ${String(err)}`);
+      toast.error(`Check failed: ${String(err)}`);
     } finally {
-      setUsbBusy(false);
+      setAuditBusy(false);
     }
   };
 
   const handleCreateCrate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCrateName.trim()) return;
-    const next = await FerriteApi.createCrate(newCrateName.trim(), 0, false);
+    const name = newCrateName.trim();
+    const next = await FerriteApi.createCrate(name, 0, false);
     setPlaylists(next);
     setNewCrateName("");
-    setStatusBanner(`CREATED CRATE "${newCrateName.trim()}"`);
+    setCratePopoverOpen(false);
+    toast(`Created "${name}"`);
   };
 
   const effectiveBpm = activeTrack ? activeTrack.bpm * (1 + pitchPct / 100) : 128;
   const activeKeyInfo = activeTrack?.key ? CAMELOT_MAP[activeTrack.key.id] : null;
+  const selectedCrate = playlists.find((p) => p.id === selectedPlaylistId);
 
   return (
-    <div className="ferrite-shell">
-      {/* TOP HARDWARE TELEMETRY HEADER */}
-      <header className="ferrite-topbar">
-        <div className="brand-block">
-          <div className="brand-emblem">Fe</div>
-          <div>
-            <div className="brand-wordmark">FERRITE</div>
-            <div className="brand-sub">OPEN-SOURCE CDJ PREP &amp; DUAL-LIBRARY USB COMPILER</div>
-          </div>
-        </div>
-
-        <div className="telemetry-strip">
-          <div className="tele-cell">
-            <span className="tele-label">COLLECTION</span>
-            <span className="tele-val">{tracks.length} MASTERS</span>
-          </div>
-          <div className="tele-cell">
-            <span className="tele-label">CRATES</span>
-            <span className="tele-val">{playlists.filter((p) => !p.is_folder).length}</span>
-          </div>
-          <div className="tele-cell">
-            <span className="tele-label">ENGINE</span>
-            <span className="tele-val accent-emerald">RUST // ZERO-CLOUD</span>
-          </div>
-          <div className="tele-cell">
-            <span className="tele-label">TARGET FORMATS</span>
-            <span className="tele-val">PDB + ANLZ (.2EX) + ONELIBRARY</span>
-          </div>
-        </div>
-
-        <div className="topbar-actions">
-          <button className="hw-btn ghost" onClick={() => setShowImportModal(true)}>
-            <Upload size={14} />
-            <span>IMPORT XML / AUDIO</span>
-          </button>
-          <button
-            className="hw-btn primary-vermilion"
-            onClick={async () => {
-              const targets = await FerriteApi.listUsbTargets();
-              setUsbVolumes(targets);
-              if (!usbTargetPath && targets[0]) setUsbTargetPath(targets[0].path);
-              setShowUsbModal(true);
-            }}
-          >
-            <HardDriveDownload size={15} />
-            <span>COMPILE CDJ USB</span>
-          </button>
-        </div>
-      </header>
-
-      {/* SURGICAL CDJ-3000 PREP DECK */}
-      <section className="prep-deck">
-        <div className="deck-header-bar">
-          <div className="deck-track-meta">
-            <span className="deck-badge">PREP DECK 01</span>
-            <h1 className="deck-title">{activeTrack?.title ?? "NO TRACK LOADED"}</h1>
-            <span className="deck-artist">{activeTrack?.artist ?? "—"}</span>
-            {activeTrack?.label && <span className="deck-label-pill">{activeTrack.label}</span>}
-          </div>
-
-          <div className="deck-oled-readouts">
-            <div className="oled-box">
-              <span className="oled-caption">TIMECODE</span>
-              <span className="oled-digits">{formatTimecode(playheadMs)}</span>
+    <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
+      {/* LEFT SIDEBAR: COLLECTION, CRATES, AND PLUGGED-IN DRIVES */}
+      <aside className="flex w-[224px] shrink-0 flex-col justify-between border-r border-sidebar-border bg-sidebar px-2.5 py-3 select-none">
+        <div className="flex flex-col gap-5">
+          {/* App Title & Theme Switch */}
+          <div className="flex items-center justify-between px-2">
+            <div className="flex items-center gap-2">
+              <div className="grid size-6 place-items-center rounded-md bg-foreground text-[11px] font-bold tracking-tight text-background">
+                Fe
+              </div>
+              <span className="text-sm font-semibold tracking-tight text-foreground">Ferrite</span>
             </div>
-            <div className="oled-box">
-              <span className="oled-caption">REMAIN</span>
-              <span className="oled-digits muted">
-                -{formatTimecode(Math.max(0, (activeTrack?.duration_secs ?? 0) * 1000 - playheadMs))}
-              </span>
-            </div>
-            <div className="oled-box">
-              <span className="oled-caption">TEMPO ({pitchPct >= 0 ? `+${pitchPct.toFixed(1)}%` : `${pitchPct.toFixed(1)}%`})</span>
-              <span className="oled-digits accent-amber">{effectiveBpm.toFixed(2)}</span>
-            </div>
-            <div className="oled-box">
-              <span className="oled-caption">KEY</span>
-              <span className="oled-digits accent-cyan">
-                {activeKeyInfo ? `${activeKeyInfo.camelot} · ${activeKeyInfo.classic}` : "--"}
-              </span>
-            </div>
-            <div className="oled-box">
-              <span className="oled-caption">LOUDNESS</span>
-              <span className="oled-digits">{activeTrack ? `${activeTrack.lufs.toFixed(1)} LUFS` : "--"}</span>
-            </div>
-          </div>
-        </div>
 
-        {/* 120FPS WEBGPU 3-BAND WAVEFORM & TOUCH STRIP */}
-        <WebGpuWaveform
-          track={activeTrack}
-          playheadMs={playheadMs}
-          zoom={zoom}
-          onSeekMs={seekToMs}
-          onZoomChange={setZoom}
-        />
-
-        {/* TRANSPORT + HOT CUES A..H + BEATGRID CONTROLS */}
-        <div className="deck-controls-grid">
-          <div className="transport-cluster">
-            <button
-              className={`transport-cue-btn ${!isPlaying && playheadMs === (activeTrack?.first_beat_ms ?? 0) ? "armed" : ""}`}
-              onClick={() => {
-                seekToMs(activeTrack?.first_beat_ms ?? 0);
-                setIsPlaying(false);
-                audioElRef.current?.pause();
-              }}
-              title="Return to Downbeat Cue (Key: C)"
-            >
-              CUE
-            </button>
-            <button
-              className={`transport-play-btn ${isPlaying ? "playing" : ""}`}
-              onClick={togglePlay}
-              title="Play / Pause (Key: Space)"
-            >
-              {isPlaying ? <Pause size={18} /> : <Play size={18} />}
-              <span>{isPlaying ? "PAUSE" : "PLAY"}</span>
-            </button>
-            <button
-              className={`hw-toggle ${quantizeSnap ? "on" : ""}`}
-              onClick={() => setQuantizeSnap((q) => !q)}
-              title="CDJ Quantize Snap to BeatGrid"
-            >
-              Q-SNAP
-            </button>
-            <div className="pitch-control">
-              <span className="ctrl-micro">TEMPO</span>
-              <input
-                type="range"
-                min={-8}
-                max={8}
-                step={0.1}
-                value={pitchPct}
-                onChange={(e) => setPitchPct(Number(e.target.value))}
-              />
-              <button className="micro-reset" onClick={() => setPitchPct(0)} title="Reset 0.0%">
-                0%
-              </button>
-            </div>
-          </div>
-
-          {/* 8 HARDWARE HOT CUE PADS (A..H) */}
-          <div className="hotcue-bank">
-            {[1, 2, 3, 4, 5, 6, 7, 8].map((pad) => {
-              const letter = String.fromCharCode(64 + pad);
-              const cue: CuePoint | undefined = activeTrack?.cues.find((c) => c.hot_cue === pad);
-              const hex = cue ? COLOR_HEX[cue.color] : "#272C36";
-              return (
-                <button
-                  key={pad}
-                  className={`hotcue-pad ${cue ? "assigned" : "empty"}`}
-                  style={
-                    cue
-                      ? ({
-                          "--pad-color": hex,
-                        } as React.CSSProperties)
-                      : undefined
-                  }
-                  onClick={(e) => handleHotCuePad(pad, e.shiftKey)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    handleHotCuePad(pad, true);
-                  }}
-                  title={
-                    cue
-                      ? `Jump to Hot Cue ${letter} (${formatTimecode(cue.time_ms)}) — Right-click or Shift+Click to delete`
-                      : `Set Hot Cue ${letter} at current playhead (Key: ${pad})`
-                  }
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={toggleTheme}
+                  aria-label="Switch theme"
                 >
-                  <span className="pad-letter">{letter}</span>
-                  <span className="pad-time">
-                    {cue ? formatTimecode(cue.time_ms).slice(0, 5) : "SET"}
+                  <IconSwap stateKey={isDark ? "dark" : "light"}>
+                    {isDark ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
+                  </IconSwap>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="right">Switch theme</TooltipContent>
+            </Tooltip>
+          </div>
+
+          {/* Collection */}
+          <div className="flex flex-col gap-0.5">
+            <button
+              type="button"
+              onClick={() => setSelectedPlaylistId(null)}
+              className={cn(
+                "relative flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium transition-colors duration-150",
+                selectedPlaylistId === null
+                  ? "text-foreground"
+                  : "text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground"
+              )}
+            >
+              {selectedPlaylistId === null && (
+                <motion.span
+                  layoutId="sidebar-pill"
+                  transition={{ type: "spring", duration: 0.25, bounce: 0 }}
+                  className="absolute inset-0 -z-0 rounded-lg bg-sidebar-accent"
+                />
+              )}
+              <Disc3 className="relative z-10 size-3.5 shrink-0" />
+              <span className="relative z-10 flex-1 truncate text-start">Collection</span>
+              <span className="relative z-10 text-xs text-muted-foreground tabular-nums">
+                {tracks.length}
+              </span>
+            </button>
+          </div>
+
+          {/* Crates */}
+          <div className="flex flex-col gap-0.5">
+            <div className="flex items-center justify-between px-2.5 pb-1">
+              <span className="text-xs font-medium text-muted-foreground">Crates</span>
+              <Popover open={cratePopoverOpen} onOpenChange={setCratePopoverOpen}>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    className="inline-flex size-5 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+                    aria-label="Create crate"
+                  >
+                    <Plus className="size-3.5" />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent side="right" align="start" className="w-56 p-3">
+                  <form onSubmit={handleCreateCrate} className="flex flex-col gap-2.5">
+                    <div className="text-xs font-medium text-foreground">New crate</div>
+                    <Input
+                      autoFocus
+                      placeholder="Closing set"
+                      value={newCrateName}
+                      onChange={(e) => setNewCrateName(e.target.value)}
+                    />
+                    <div className="flex justify-end gap-1.5">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => setCratePopoverOpen(false)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button type="submit" size="xs">
+                        Create
+                      </Button>
+                    </div>
+                  </form>
+                </PopoverContent>
+              </Popover>
+            </div>
+
+            {playlists.map((pl) =>
+              pl.is_folder ? (
+                <div
+                  key={pl.id}
+                  className="mt-1 flex items-center gap-2 px-2.5 py-1 text-xs font-medium text-muted-foreground"
+                >
+                  <Folder className="size-3.5 shrink-0" />
+                  <span className="truncate">{pl.name}</span>
+                </div>
+              ) : (
+                <button
+                  key={pl.id}
+                  type="button"
+                  onClick={() => setSelectedPlaylistId(pl.id)}
+                  className={cn(
+                    "relative flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-[13px] font-medium transition-colors duration-150",
+                    pl.parent_id !== 0 && "ps-5",
+                    selectedPlaylistId === pl.id
+                      ? "text-foreground"
+                      : "text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground"
+                  )}
+                >
+                  {selectedPlaylistId === pl.id && (
+                    <motion.span
+                      layoutId="sidebar-pill"
+                      transition={{ type: "spring", duration: 0.25, bounce: 0 }}
+                      className="absolute inset-0 -z-0 rounded-lg bg-sidebar-accent"
+                    />
+                  )}
+                  <ListMusic className="relative z-10 size-3.5 shrink-0" />
+                  <span className="relative z-10 flex-1 truncate text-start">{pl.name}</span>
+                  <span className="relative z-10 text-xs text-muted-foreground tabular-nums">
+                    {pl.track_ids.length}
                   </span>
                 </button>
-              );
-            })}
-          </div>
-
-          {/* MEMORY CUE, 4-BEAT LOOP & SURGICAL BEATGRID CALIBRATION */}
-          <div className="grid-prep-cluster">
-            <button
-              className={`hw-mini-btn ${activeLoop ? "loop-active" : ""}`}
-              onClick={() => handleSetMemoryCueOrLoop(true)}
-              title="Toggle / Store 4-Beat Quantized Loop (Key: L)"
-            >
-              <RotateCcw size={12} />
-              <span>{activeLoop ? "EXIT 4B LOOP" : "4-BEAT LOOP"}</span>
-            </button>
-            <button
-              className="hw-mini-btn"
-              onClick={() => handleSetMemoryCueOrLoop(false)}
-              title="Store CDJ Memory Cue at Playhead"
-            >
-              + MEM CUE
-            </button>
-            <div className="grid-nudge-group">
-              <span className="ctrl-micro">GRID</span>
-              <button className="hw-mini-btn" onClick={() => handleBeatGridAdjust("slip-left")}>
-                -5ms
-              </button>
-              <button className="hw-mini-btn" onClick={() => handleBeatGridAdjust("set-here")}>
-                SET 1.1
-              </button>
-              <button className="hw-mini-btn" onClick={() => handleBeatGridAdjust("slip-right")}>
-                +5ms
-              </button>
-              <button className="hw-mini-btn" onClick={() => handleBeatGridAdjust("half")}>
-                ÷2
-              </button>
-              <button className="hw-mini-btn" onClick={() => handleBeatGridAdjust("double")}>
-                ×2
-              </button>
-            </div>
+              )
+            )}
           </div>
         </div>
-      </section>
 
-      {/* WORKSPACE BODY: CRATES SIDEBAR + HIGH-DENSITY COLLECTION TABLE */}
-      <div className="workspace-split">
-        <aside className="crates-sidebar">
-          <div className="sidebar-section">
-            <div className="sidebar-heading">LIBRARY</div>
+        {/* Mounted USB Drives */}
+        <div className="flex flex-col gap-1 border-t border-sidebar-border pt-3">
+          <div className="px-2.5 pb-0.5 text-xs font-medium text-muted-foreground">Devices</div>
+          {usbVolumes.map((vol) => (
             <button
-              className={`crate-nav-item ${selectedPlaylistId === null ? "active" : ""}`}
-              onClick={() => setSelectedPlaylistId(null)}
+              key={vol.path}
+              type="button"
+              onClick={() => void openUsbSyncForVolume(vol)}
+              className="group flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent/70 hover:text-foreground"
             >
-              <Disc3 size={14} />
-              <span>All Collection Masters</span>
-              <span className="crate-count">{tracks.length}</span>
-            </button>
-          </div>
-
-          <div className="sidebar-section">
-            <div className="sidebar-heading">CRATES &amp; FOLDERS</div>
-            <div className="crate-list">
-              {playlists.map((pl) =>
-                pl.is_folder ? (
-                  <div key={pl.id} className="crate-folder-row">
-                    <FolderOpen size={13} />
-                    <span>{pl.name}</span>
-                  </div>
-                ) : (
-                  <button
-                    key={pl.id}
-                    className={`crate-nav-item ${selectedPlaylistId === pl.id ? "active" : ""} ${
-                      pl.parent_id !== 0 ? "indented" : ""
-                    }`}
-                    onClick={() => setSelectedPlaylistId(pl.id)}
-                  >
-                    <ListMusic size={14} />
-                    <span className="truncate">{pl.name}</span>
-                    <span className="crate-count">{pl.track_ids.length}</span>
-                  </button>
-                )
-              )}
-            </div>
-
-            <form className="new-crate-form" onSubmit={handleCreateCrate}>
-              <input
-                type="text"
-                placeholder="New gig crate..."
-                value={newCrateName}
-                onChange={(e) => setNewCrateName(e.target.value)}
-              />
-              <button type="submit" title="Create Crate">
-                <Plus size={14} />
-              </button>
-            </form>
-          </div>
-
-          <div className="sidebar-section usb-quick-card">
-            <div className="sidebar-heading">CDJ HARDWARE READY</div>
-            <div className="usb-spec-line">
-              <ShieldCheck size={13} className="emerald-icon" />
-              <span>CDJ-2000NXS2 / 3000 (`export.pdb`)</span>
-            </div>
-            <div className="usb-spec-line">
-              <ShieldCheck size={13} className="emerald-icon" />
-              <span>XDJ-AZ / OPUS (`exportLibrary.db`)</span>
-            </div>
-            <div className="usb-spec-line">
-              <Zap size={13} className="amber-icon" />
-              <span>Auto 96kHz/FLAC → 44.1/16 Guard</span>
-            </div>
-          </div>
-        </aside>
-
-        {/* CENTER HIGH-SPEED TRACK BROWSER */}
-        <main className="collection-stage">
-          <div className="browser-toolbar">
-            <div className="search-field-wrap">
-              <Search size={14} className="search-icon" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                placeholder="Instant FTS5 filter: artist, title, label, key (e.g. 8A), genre, tag...  [Press /]"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
-              {searchQuery && (
-                <button className="clear-search" onClick={() => setSearchQuery("")}>
-                  ESC
-                </button>
-              )}
-            </div>
-
-            <button
-              className={`harmonic-match-btn ${harmonicLock ? "active" : ""}`}
-              onClick={() => setHarmonicLock((h) => !h)}
-              title="Filter collection to harmonically compatible Camelot keys with loaded deck track"
-            >
-              <Radio size={14} />
-              <span>
-                HARMONIC TRAFFIC LIGHT{" "}
-                {activeKeyInfo ? `(${activeKeyInfo.camelot})` : ""}
+              <HardDrive className="size-3.5 shrink-0 text-muted-foreground group-hover:text-foreground" />
+              <span className="flex-1 truncate text-start">{vol.name}</span>
+              <span className="text-[11px] text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
+                Sync
               </span>
             </button>
+          ))}
+        </div>
+      </aside>
 
-            <div className="zoom-Readout">
-              <Sliders size={13} />
-              <span>SHOWING {visibleTracks.length}</span>
+      {/* MAIN COLUMN */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* PREP DECK */}
+        <section className="flex flex-col gap-3 border-b border-border bg-card/40 px-6 pt-4 pb-3.5">
+          {/* Track Identity & Self-Evident Readouts */}
+          <div className="flex items-center justify-between gap-6">
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.div
+                key={activeTrack?.id ?? "empty"}
+                initial={
+                  reduceMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, y: 3, filter: "blur(3px)" }
+                }
+                animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+                exit={reduceMotion ? { opacity: 0 } : { opacity: 0, filter: "blur(2px)" }}
+                transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+                className="flex min-w-0 items-center gap-3"
+              >
+                <SleeveArtwork track={activeTrack} size={42} />
+                <div className="flex min-w-0 flex-col">
+                  <h1 className="truncate text-[15px] font-semibold tracking-tight text-foreground">
+                    {activeTrack?.title ?? "Select a track"}
+                  </h1>
+                  <span className="truncate text-[13px] text-muted-foreground">
+                    {activeTrack
+                      ? [activeTrack.artist, activeTrack.label].filter(Boolean).join(" · ")
+                      : "—"}
+                  </span>
+                </div>
+              </motion.div>
+            </AnimatePresence>
+
+            {/* Clean Numeric Readouts: Timecode · BPM · Key */}
+            <div className="flex shrink-0 items-center gap-4 tabular-nums">
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-lg font-semibold tracking-tight text-foreground">
+                  {formatTimecode(playheadMs)}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  −{formatDurationShort(
+                    Math.max(0, Math.round((activeTrack?.duration_secs ?? 0) - playheadMs / 1000))
+                  )}
+                </span>
+              </div>
+
+              <div className="h-4 w-px bg-border" />
+
+              <div className="flex items-baseline gap-1">
+                <span className="text-lg font-semibold tracking-tight text-foreground">
+                  {effectiveBpm.toFixed(2)}
+                </span>
+                <span className="text-xs text-muted-foreground">BPM</span>
+              </div>
+
+              {activeKeyInfo && (
+                <>
+                  <div className="h-4 w-px bg-border" />
+                  <Badge variant="secondary" className="h-6 px-2 text-xs font-semibold">
+                    {activeKeyInfo.camelot}
+                  </Badge>
+                </>
+              )}
             </div>
           </div>
 
-          <div className="track-table-scroll">
-            <table className="ferrite-table">
-              <thead>
-                <tr>
-                  <th style={{ width: 38 }}>#</th>
-                  <th style={{ width: 22 }}></th>
-                  <th>TITLE</th>
-                  <th>ARTIST</th>
-                  <th style={{ width: 78 }}>BPM</th>
-                  <th style={{ width: 78 }}>KEY</th>
-                  <th style={{ width: 120 }}>HOT CUES</th>
-                  <th style={{ width: 118 }}>CDJ FORMAT</th>
-                  <th style={{ width: 68 }}>LUFS</th>
-                  <th style={{ width: 58 }}>TIME</th>
-                  <th style={{ width: 76 }}>RATING</th>
-                  <th style={{ width: 96 }}>+ CRATE</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleTracks.map((tr, idx) => {
-                  const isLoaded = activeTrack?.id === tr.id;
-                  const keyEntry = tr.key ? CAMELOT_MAP[tr.key.id] : null;
-                  const isHarmonic =
-                    activeTrack?.key &&
-                    tr.id !== activeTrack.id &&
-                    isHarmonicCamelotMatch(tr.key?.id, activeTrack.key.id);
-                  const cdjSafe =
-                    (tr.sample_rate === 44100 || tr.sample_rate === 48000) &&
-                    (tr.bit_depth === 16 || tr.bit_depth === 24);
+          {/* Concentric Waveform Frame */}
+          <div className="rounded-2xl border border-border bg-card p-2 card-ring">
+            <WebGpuWaveform
+              track={activeTrack}
+              playheadMs={playheadMs}
+              zoom={zoom}
+              isDark={isDark}
+              onSeekMs={seekToMs}
+              onZoomChange={setZoom}
+            />
+          </div>
 
-                  return (
-                    <tr
-                      key={tr.id}
-                      className={isLoaded ? "row-loaded" : ""}
-                      onDoubleClick={() => selectTrackForDeck(tr.id)}
-                      onClick={() => selectTrackForDeck(tr.id)}
-                    >
-                      <td className="mono-cell dim">{String(idx + 1).padStart(2, "0")}</td>
-                      <td>
-                        <span
-                          className="color-dot"
-                          style={{ backgroundColor: COLOR_HEX[tr.color] }}
-                        />
-                      </td>
-                      <td className="title-cell">
-                        <span className="track-main-title">{tr.title}</span>
-                        {tr.label && <span className="track-sub-label">{tr.label}</span>}
-                      </td>
-                      <td className="artist-cell">{tr.artist}</td>
-                      <td className="mono-cell">{tr.bpm.toFixed(2)}</td>
-                      <td>
-                        <span className={`key-pill ${isHarmonic ? "harmonic-glow" : ""}`}>
-                          {keyEntry ? keyEntry.camelot : "--"}
-                        </span>
-                      </td>
-                      <td>
-                        <div className="cue-mini-dots">
-                          {tr.cues
-                            .filter((c) => c.hot_cue >= 1)
-                            .slice(0, 6)
-                            .map((c) => (
-                              <span
-                                key={c.id}
-                                className="cue-chip"
-                                style={{ backgroundColor: COLOR_HEX[c.color] }}
-                              >
-                                {String.fromCharCode(64 + c.hot_cue)}
-                              </span>
-                            ))}
-                          {tr.cues.length === 0 && <span className="dim">—</span>}
-                        </div>
-                      </td>
-                      <td>
-                        <span className={`format-badge ${cdjSafe ? "safe" : "transcode"}`}>
-                          {tr.format.toUpperCase()} {Math.round(tr.sample_rate / 100) / 10}k/{tr.bit_depth}b
-                        </span>
-                      </td>
-                      <td className="mono-cell dim">{tr.lufs.toFixed(1)}</td>
-                      <td className="mono-cell dim">{formatDurationShort(tr.duration_secs)}</td>
-                      <td
-                        className="rating-cell"
-                        onClick={async (e) => {
-                          e.stopPropagation();
-                          const nextRating = (tr.rating + 1) % 6;
-                          const upd = await FerriteApi.updateTrackPrep({
-                            track_id: tr.id,
-                            rating: nextRating,
-                          });
-                          if (activeTrack?.id === tr.id) setActiveTrack(upd);
-                          setTracks((prev) =>
-                            prev.map((x) => (x.id === tr.id ? { ...x, rating: nextRating } : x))
-                          );
+          {/* Transport, Tactile Hot Cue Pads A–H, Loop & Beatgrid */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
+            <div className="flex items-center gap-1.5">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button variant="default" className="w-[80px]" onClick={togglePlay}>
+                    <IconSwap stateKey={isPlaying ? "pause" : "play"}>
+                      {isPlaying ? (
+                        <Pause className="size-3.5 fill-current" />
+                      ) : (
+                        <Play className="ml-px size-3.5 fill-current" />
+                      )}
+                    </IconSwap>
+                    <span>{isPlaying ? "Pause" : "Play"}</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  Play or pause <Kbd size="sm">Space</Kbd>
+                </TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      seekToMs(activeTrack?.first_beat_ms ?? 0);
+                      setIsPlaying(false);
+                      audioElRef.current?.pause();
+                    }}
+                  >
+                    Cue
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  Return to cue <Kbd size="sm">C</Kbd>
+                </TooltipContent>
+              </Tooltip>
+
+              <div className="flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-2">
+                <input
+                  type="range"
+                  aria-label="Pitch bend"
+                  min={-8}
+                  max={8}
+                  step={0.1}
+                  value={pitchPct}
+                  onChange={(e) => setPitchPct(Number(e.target.value))}
+                  onDoubleClick={() => setPitchPct(0)}
+                  className="h-1 w-16 cursor-pointer appearance-none rounded-full bg-muted accent-foreground"
+                />
+                <button
+                  type="button"
+                  onClick={() => setPitchPct(0)}
+                  className="w-10 text-end text-xs font-medium text-muted-foreground tabular-nums transition-colors hover:text-foreground"
+                >
+                  {pitchPct > 0 ? `+${pitchPct.toFixed(1)}%` : `${pitchPct.toFixed(1)}%`}
+                </button>
+              </div>
+            </div>
+
+            {/* 8 Tactile Kobra `.t-push` Hot Cue Pads */}
+            <div className="flex items-center gap-1">
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((pad) => {
+                const letter = String.fromCharCode(64 + pad);
+                const cue: CuePoint | undefined = activeTrack?.cues.find((c) => c.hot_cue === pad);
+                const dotColor = cue ? COLOR_HEX[cue.color] : undefined;
+
+                return (
+                  <Tooltip key={pad}>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="push"
+                        size="sm"
+                        onClick={(e) => void handleHotCuePad(pad, e.shiftKey)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          void handleHotCuePad(pad, true);
                         }}
+                        className={cn(
+                          "h-7 min-w-[40px] gap-1.5 px-1.5 text-xs tabular-nums",
+                          !cue && "text-muted-foreground"
+                        )}
                       >
-                        {"★".repeat(tr.rating)}
-                        <span className="stars-off">{"★".repeat(5 - tr.rating)}</span>
-                      </td>
-                      <td onClick={(e) => e.stopPropagation()}>
-                        <select
-                          className="crate-assign-select"
-                          value=""
-                          onChange={async (e) => {
-                            const pid = Number(e.target.value);
-                            if (!pid) return;
-                            const nextPl = await FerriteApi.addTrackToCrate(pid, tr.id);
-                            setPlaylists(nextPl);
-                            setStatusBanner(`ADDED "${tr.title}" TO CRATE`);
+                        <span
+                          className="size-1.5 shrink-0 rounded-full"
+                          style={{
+                            backgroundColor: dotColor ?? "hsl(var(--border-strong))",
                           }}
+                        />
+                        <span className="font-semibold text-foreground">{letter}</span>
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {cue
+                        ? `Cue ${letter} (${formatTimecode(cue.time_ms)}) · Shift+click to clear`
+                        : `Set cue ${letter}`}{" "}
+                      <Kbd size="sm">{pad}</Kbd>
+                    </TooltipContent>
+                  </Tooltip>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant={activeLoop ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => void handleSetMemoryOrLoop(true)}
+                  >
+                    <Repeat data-icon="inline-start" />
+                    {activeLoop ? "Exit loop" : "4-beat"}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  4-beat loop <Kbd size="sm">L</Kbd>
+                </TooltipContent>
+              </Tooltip>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void handleSetMemoryOrLoop(false)}
+              >
+                Memory
+              </Button>
+
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button variant="outline" size="sm">
+                    <SlidersHorizontal data-icon="inline-start" />
+                    Grid
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-60 p-3">
+                  <div className="flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-foreground">Quantize snap</span>
+                      <Switch checked={quantizeSnap} onCheckedChange={setQuantizeSnap} />
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        onClick={() => void handleBeatGridAdjust("slip-left")}
+                      >
+                        −5 ms
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        onClick={() => void handleBeatGridAdjust("set-here")}
+                      >
+                        Set 1.1
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        onClick={() => void handleBeatGridAdjust("slip-right")}
+                      >
+                        +5 ms
+                      </Button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        onClick={() => void handleBeatGridAdjust("half")}
+                      >
+                        ÷2 BPM
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        onClick={() => void handleBeatGridAdjust("double")}
+                      >
+                        ×2 BPM
+                      </Button>
+                    </div>
+                  </div>
+                </PopoverContent>
+              </Popover>
+            </div>
+          </div>
+        </section>
+
+        {/* TRACK COLLECTION TABLE */}
+        <main className="flex min-h-0 flex-1 flex-col bg-background">
+          {/* Clean Browser Toolbar */}
+          <div className="flex items-center justify-between gap-3 border-b border-border px-6 py-2.5">
+            <div className="flex flex-1 items-center gap-2.5">
+              <div className="relative w-full max-w-xs">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  ref={searchInputRef}
+                  type="search"
+                  placeholder={selectedCrate ? `Search ${selectedCrate.name}` : "Search tracks"}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="ps-8 pe-8"
+                />
+                {!searchQuery && (
+                  <Kbd
+                    size="sm"
+                    className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground"
+                  >
+                    /
+                  </Kbd>
+                )}
+              </div>
+
+              {activeKeyInfo && (
+                <Button
+                  variant={harmonicOnly ? "default" : "outline"}
+                  size="sm"
+                  flat
+                  onClick={() => setHarmonicOnly((v) => !v)}
+                >
+                  Compatible keys ({activeKeyInfo.camelot})
+                </Button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => setShowImportDialog(true)}>
+                <Upload data-icon="inline-start" />
+                Add tracks
+              </Button>
+              <Button size="sm" onClick={() => void openUsbSyncForVolume()}>
+                <HardDrive data-icon="inline-start" />
+                Sync USB
+              </Button>
+            </div>
+          </div>
+
+          {/* High-Clarity Track Table (Zero badge spam) */}
+          <div className="flex-1 overflow-y-auto overscroll-contain">
+            {visibleTracks.length === 0 ? (
+              <div className="flex h-48 flex-col items-center justify-center gap-2 text-center">
+                <p className="text-sm font-medium text-foreground">
+                  No tracks match “{searchQuery || "current filter"}”
+                </p>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setHarmonicOnly(false);
+                  }}
+                >
+                  Clear filters
+                </Button>
+              </div>
+            ) : (
+              <table className="w-full border-collapse text-start text-[13px]">
+                <thead className="sticky top-0 z-10 border-b border-border bg-background/95 backdrop-blur-xs">
+                  <tr className="h-9 text-xs font-medium text-muted-foreground">
+                    <th className="w-11 ps-6 pe-2 text-start font-medium">#</th>
+                    <th className="px-2.5 text-start font-medium">Title</th>
+                    <th className="w-[24%] px-2.5 text-start font-medium">Artist</th>
+                    <th className="w-20 px-2.5 text-end font-medium">BPM</th>
+                    <th className="w-16 px-2.5 text-start font-medium">Key</th>
+                    <th className="w-24 px-2.5 text-start font-medium">Cues</th>
+                    <th className="w-16 px-2.5 text-end font-medium">Time</th>
+                    <th className="w-24 px-2.5 text-start font-medium">Rating</th>
+                    <th className="w-10 ps-1 pe-5 text-end font-medium"></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {visibleTracks.map((tr, idx) => {
+                    const isLoaded = activeTrack?.id === tr.id;
+                    const keyEntry = tr.key ? CAMELOT_MAP[tr.key.id] : null;
+                    const isHarmonic =
+                      activeTrack?.key &&
+                      tr.id !== activeTrack.id &&
+                      isHarmonicCamelotMatch(tr.key?.id, activeTrack.key.id);
+                    const needsConversion =
+                      tr.sample_rate > 48000 || (tr.bit_depth !== 16 && tr.bit_depth !== 24);
+                    const hotCues = tr.cues.filter((c) => c.hot_cue >= 1);
+
+                    return (
+                      <tr
+                        key={tr.id}
+                        onClick={() => void selectTrackForDeck(tr.id)}
+                        className={cn(
+                          "group/row h-10 transition-colors duration-100",
+                          isLoaded ? "bg-accent/70 text-foreground" : "hover:bg-muted/45"
+                        )}
+                      >
+                        <td className="ps-6 pe-2 text-xs text-muted-foreground tabular-nums">
+                          {isLoaded ? (
+                            <span className="inline-flex items-end gap-0.5 text-foreground">
+                              <span
+                                className={cn(
+                                  "inline-block w-0.5 rounded-full bg-current",
+                                  isPlaying ? "h-3 animate-pulse" : "h-2"
+                                )}
+                              />
+                              <span
+                                className={cn(
+                                  "inline-block w-0.5 rounded-full bg-current",
+                                  isPlaying ? "h-2 animate-pulse" : "h-3"
+                                )}
+                              />
+                              <span
+                                className={cn(
+                                  "inline-block w-0.5 rounded-full bg-current",
+                                  isPlaying ? "h-3.5 animate-pulse" : "h-1.5"
+                                )}
+                              />
+                            </span>
+                          ) : (
+                            idx + 1
+                          )}
+                        </td>
+
+                        <td className="max-w-0 px-2.5">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate font-medium text-foreground" title={tr.title}>
+                              {tr.title}
+                            </span>
+                            {needsConversion && (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <span>
+                                    <Badge variant="amber" className="h-[18px] px-1.5 text-[10px]">
+                                      {(tr.sample_rate / 1000).toFixed(1)} kHz
+                                    </Badge>
+                                  </span>
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                  Converts automatically to 44.1 kHz / 16-bit WAV on USB sync
+                                </TooltipContent>
+                              </Tooltip>
+                            )}
+                          </div>
+                        </td>
+
+                        <td
+                          className="max-w-0 truncate px-2.5 text-muted-foreground"
+                          title={tr.artist}
                         >
-                          <option value="">+ Crate</option>
-                          {playlists
-                            .filter((p) => !p.is_folder)
-                            .map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name}
-                              </option>
+                          {tr.artist}
+                        </td>
+
+                        <td className="px-2.5 text-end font-medium text-foreground tabular-nums">
+                          {tr.bpm.toFixed(1)}
+                        </td>
+
+                        <td className="px-2.5">
+                          {keyEntry ? (
+                            isLoaded ? (
+                              <Badge variant="secondary" className="tabular-nums">
+                                {keyEntry.camelot}
+                              </Badge>
+                            ) : isHarmonic ? (
+                              <Badge variant="green" className="tabular-nums">
+                                {keyEntry.camelot}
+                              </Badge>
+                            ) : (
+                              <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                                {keyEntry.camelot}
+                              </span>
+                            )
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+
+                        <td className="px-2.5">
+                          {hotCues.length > 0 ? (
+                            <div className="flex items-center gap-1">
+                              {hotCues.slice(0, 6).map((c) => (
+                                <span
+                                  key={c.id}
+                                  className="size-2 rounded-full"
+                                  style={{ backgroundColor: COLOR_HEX[c.color] }}
+                                  title={`Cue ${String.fromCharCode(64 + c.hot_cue)}`}
+                                />
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-xs text-muted-foreground/50">—</span>
+                          )}
+                        </td>
+
+                        <td className="px-2.5 text-end text-xs text-muted-foreground tabular-nums">
+                          {formatDurationShort(tr.duration_secs)}
+                        </td>
+
+                        <td className="px-2.5" onClick={(e) => e.stopPropagation()}>
+                          <div className="inline-flex items-center gap-0.5">
+                            {[1, 2, 3, 4, 5].map((star) => (
+                              <button
+                                key={star}
+                                type="button"
+                                aria-label={`Rate ${star} stars`}
+                                onClick={async () => {
+                                  const nextRating = tr.rating === star ? 0 : star;
+                                  const upd = await FerriteApi.updateTrackPrep({
+                                    track_id: tr.id,
+                                    rating: nextRating,
+                                  });
+                                  if (activeTrack?.id === tr.id) setActiveTrack(upd);
+                                  setTracks((prev) =>
+                                    prev.map((x) =>
+                                      x.id === tr.id ? { ...x, rating: nextRating } : x
+                                    )
+                                  );
+                                }}
+                                className="p-0.5 text-muted-foreground/25 transition-colors hover:text-foreground"
+                              >
+                                <Star
+                                  className={cn(
+                                    "size-3",
+                                    star <= tr.rating &&
+                                      "fill-foreground/80 text-foreground/80"
+                                  )}
+                                />
+                              </button>
                             ))}
-                        </select>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                          </div>
+                        </td>
+
+                        <td className="ps-1 pe-5 text-end" onClick={(e) => e.stopPropagation()}>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="icon-xs"
+                                className="text-muted-foreground/55 transition-colors group-hover/row:text-foreground aria-expanded:text-foreground"
+                                aria-label="Track actions"
+                              >
+                                <MoreHorizontal className="size-3.5" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-48">
+                              <DropdownMenuItem onClick={() => void selectTrackForDeck(tr.id)}>
+                                Load to deck
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuLabel>Add to crate</DropdownMenuLabel>
+                              {playlists
+                                .filter((p) => !p.is_folder)
+                                .map((p) => {
+                                  const alreadyIn = p.track_ids.includes(tr.id);
+                                  return (
+                                    <DropdownMenuItem
+                                      key={p.id}
+                                      onClick={async () => {
+                                        const nextPl = await FerriteApi.addTrackToCrate(
+                                          p.id,
+                                          tr.id
+                                        );
+                                        setPlaylists(nextPl);
+                                        toast(`Added to ${p.name}`);
+                                      }}
+                                    >
+                                      <span className="flex-1 truncate">{p.name}</span>
+                                      {alreadyIn && (
+                                        <Check className="size-3.5 text-muted-foreground" />
+                                      )}
+                                    </DropdownMenuItem>
+                                  );
+                                })}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
           </div>
         </main>
       </div>
 
-      {/* BOTTOM LIVE STATUS & KEYBOARD SHORTCUT BAR */}
-      <footer className="ferrite-statusbar">
-        <div className="status-msg">
-          <Sparkles size={13} className="vermilion-icon" />
-          <span>{statusBanner}</span>
-        </div>
-        <div className="hotkey-legend">
-          <span>[SPACE] Play/Pause</span>
-          <span>[C] Cue</span>
-          <span>[1–8] Hot Cues A–H</span>
-          <span>[SHIFT+1–8] Clear Cue</span>
-          <span>[L] 4-Beat Loop</span>
-          <span>[WHEEL] Zoom Waveform</span>
-        </div>
-      </footer>
+      {/* USB SYNC DIALOG */}
+      <Dialog open={showUsbDialog} onOpenChange={setShowUsbDialog}>
+        <DialogContent size="md">
+          <DialogHeader>
+            <DialogTitle>Sync USB drive</DialogTitle>
+            <DialogDescription>
+              Export crates, cues, and waveforms for CDJ, XDJ, and Opus-Quad players.
+            </DialogDescription>
+          </DialogHeader>
 
-      {/* DUAL-LIBRARY CDJ USB COMPILER & PRE-FLIGHT VERIFIER MODAL */}
-      {showUsbModal && (
-        <div className="modal-backdrop" onClick={() => setShowUsbModal(false)}>
-          <div className="ferrite-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head">
-              <div>
-                <div className="modal-eyebrow">PRE-FLIGHT VERIFIED BINARY PIPELINE</div>
-                <h2>DUAL-LIBRARY CDJ / XDJ / ONELIBRARY USB COMPILER</h2>
-              </div>
-              <button className="modal-close" onClick={() => setShowUsbModal(false)}>
-                ✕
-              </button>
-            </div>
-
-            <div className="modal-body">
-              <label className="field-label">DETECTED USB VOLUMES OR DIRECTORY PATH</label>
-              <div className="volume-pills">
-                {usbVolumes.map((v) => (
+          <div className="flex flex-col gap-4 py-1">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {usbVolumes.map((v) => {
+                const selected = usbTargetPath === v.path;
+                return (
                   <button
                     key={v.path}
-                    className={`vol-pill ${usbTargetPath === v.path ? "selected" : ""}`}
-                    onClick={() => setUsbTargetPath(v.path)}
+                    type="button"
+                    onClick={() => {
+                      setUsbTargetPath(v.path);
+                      setUsbDeviceName(v.name);
+                    }}
+                    className={cn(
+                      "flex items-center gap-3 rounded-xl border p-3 text-start transition-colors duration-150",
+                      selected
+                        ? "border-foreground bg-accent/60"
+                        : "border-border bg-card hover:bg-muted/50"
+                    )}
                   >
-                    <span>{v.name}</span>
-                    {v.has_pioneer_folder && <span className="pioneer-tag">PIONEER</span>}
+                    <HardDrive className="size-4 shrink-0 text-foreground" />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-xs font-semibold text-foreground">{v.name}</div>
+                      <div className="truncate font-mono text-[11px] text-muted-foreground">
+                        {v.path}
+                      </div>
+                    </div>
                   </button>
-                ))}
-              </div>
-
-              <input
-                className="modal-input"
-                type="text"
-                value={usbTargetPath}
-                onChange={(e) => setUsbTargetPath(e.target.value)}
-                placeholder="/Volumes/MY_CDJ_USB"
-              />
-
-              <div className="modal-row-2">
-                <div>
-                  <label className="field-label">HARDWARE STICK LABEL</label>
-                  <input
-                    className="modal-input"
-                    type="text"
-                    value={usbDeviceName}
-                    onChange={(e) => setUsbDeviceName(e.target.value)}
-                  />
-                </div>
-                <div className="checkbox-stack">
-                  <label className="chk-line">
-                    <input
-                      type="checkbox"
-                      checked={usbIncludeOneLib}
-                      onChange={(e) => setUsbIncludeOneLib(e.target.checked)}
-                    />
-                    <span>
-                      Dual-Compile <strong>OneLibrary (`exportLibrary.db` SQLCipher-4)</strong> +{" "}
-                      <strong>Legacy `export.pdb`</strong>
-                    </span>
-                  </label>
-                  <label className="chk-line">
-                    <input
-                      type="checkbox"
-                      checked={!usbAllowFlac}
-                      onChange={(e) => setUsbAllowFlac(!e.target.checked)}
-                    />
-                    <span>
-                      Strict Legacy CDJ-2000NXS Guard (Auto-transcode FLAC &amp; 96kHz → 44.1kHz/16b WAV)
-                    </span>
-                  </label>
-                </div>
-              </div>
-
-              <div className="modal-actions-row">
-                <button
-                  className="hw-btn primary-vermilion"
-                  disabled={usbBusy}
-                  onClick={handleRunUsbExport}
-                >
-                  <HardDriveDownload size={15} />
-                  <span>{usbBusy ? "COMPILING & VERIFYING..." : "COMPILE & ATOMIC SYNC USB"}</span>
-                </button>
-                <button className="hw-btn ghost" disabled={usbBusy} onClick={handleRunUsbAudit}>
-                  <ShieldCheck size={15} />
-                  <span>COLD-DISK HEALTH AUDIT</span>
-                </button>
-              </div>
-
-              {exportReport && (
-                <div className="verification-report-box">
-                  <div className="rep-title">
-                    <CheckCircle2 size={16} className="emerald-icon" />
-                    <span>PRE-FLIGHT &amp; ATOMIC WRITE VERIFIED IN {exportReport.elapsed_ms}ms</span>
-                  </div>
-                  <div className="rep-grid">
-                    <div>
-                      <span>`export.pdb` (4096B Pages)</span>
-                      <strong>
-                        {exportReport.pdb_pages_verified} PAGES ({(exportReport.pdb_size_bytes / 1024).toFixed(0)} KB)
-                      </strong>
-                    </div>
-                    <div>
-                      <span>`exportLibrary.db` (SQLCipher-4)</span>
-                      <strong>{exportReport.onelibrary_verified ? "AES-256 VERIFIED" : "SKIPPED"}</strong>
-                    </div>
-                    <div>
-                      <span>`USBANLZ` (.DAT / .EXT / .2EX)</span>
-                      <strong>{exportReport.anlz_files_written} TAGGED TREES OK</strong>
-                    </div>
-                    <div>
-                      <span>`DEVSETTING.DAT` CRC16</span>
-                      <strong>XMODEM CHECKSUM OK</strong>
-                    </div>
-                    <div>
-                      <span>Audio Synced / Incremental Skip</span>
-                      <strong>
-                        {exportReport.audio_files_copied} COPIED / {exportReport.audio_files_skipped_incremental} CACHED
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Auto-Transcoded to 44.1/16 WAV</span>
-                      <strong>{exportReport.audio_files_transcoded_to_cdj_wav} FILES</strong>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {healthReport && (
-                <div className={`verification-report-box ${healthReport.healthy ? "" : "warn"}`}>
-                  <div className="rep-title">
-                    <ShieldCheck size={16} className="emerald-icon" />
-                    <span>
-                      COLD-DISK USB AUDIT:{" "}
-                      {healthReport.healthy ? "100% CDJ HARDWARE READY" : "ISSUES FOUND"}
-                    </span>
-                  </div>
-                  <div className="rep-grid">
-                    <div>
-                      <span>PDB Tracks / Crates</span>
-                      <strong>
-                        {healthReport.pdb_tracks} / {healthReport.pdb_playlists}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>OneLibrary Encrypted DB</span>
-                      <strong>
-                        {healthReport.onelibrary_encrypted_ok
-                          ? `OK (${healthReport.onelibrary_tracks} TRACKS)`
-                          : "NOT PRESENT"}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Verified ANLZ Files</span>
-                      <strong>{healthReport.anlz_verified_count}</strong>
-                    </div>
-                    <div>
-                      <span>Audio Files Verified on Disk</span>
-                      <strong>{healthReport.audio_files_present}</strong>
-                    </div>
-                  </div>
-                  {healthReport.issues.length > 0 && (
-                    <ul className="issue-list">
-                      {healthReport.issues.map((iss, i) => (
-                        <li key={i}>{iss}</li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
+                );
+              })}
             </div>
+
+            <div className="flex flex-col gap-2.5 rounded-2xl border border-border bg-muted/25 p-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-foreground">
+                  Include OneLibrary (Opus-Quad, XDJ-AZ, CDJ-3000X)
+                </span>
+                <Switch checked={usbIncludeOneLib} onCheckedChange={setUsbIncludeOneLib} />
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-foreground">
+                  Convert FLAC and 96 kHz files to 44.1 kHz WAV for older CDJs
+                </span>
+                <Switch
+                  checked={!usbAllowFlac}
+                  onCheckedChange={(checked) => setUsbAllowFlac(!checked)}
+                />
+              </div>
+            </div>
+
+            {exportReport && (
+              <motion.div
+                initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+                className="flex items-center justify-between rounded-xl border border-border bg-card px-3.5 py-2.5 text-xs card-ring"
+              >
+                <div className="flex items-center gap-2 font-medium text-foreground">
+                  <Check className="size-3.5 text-tone-green-solid" />
+                  <span>
+                    Synced {exportReport.tracks_exported} tracks and{" "}
+                    {exportReport.playlists_exported} crates
+                  </span>
+                </div>
+                <span className="text-muted-foreground tabular-nums">
+                  {exportReport.elapsed_ms} ms
+                </span>
+              </motion.div>
+            )}
+
+            {healthReport && (
+              <motion.div
+                initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+                className="flex items-center justify-between rounded-xl border border-border bg-card px-3.5 py-2.5 text-xs card-ring"
+              >
+                <span className="font-medium text-foreground">
+                  {healthReport.healthy
+                    ? "Drive verified — no missing files or corrupt pages"
+                    : `${healthReport.issues.length} issue(s) detected`}
+                </span>
+                <Badge variant={healthReport.healthy ? "green" : "amber"}>
+                  {healthReport.pdb_tracks} tracks
+                </Badge>
+              </motion.div>
+            )}
           </div>
-        </div>
-      )}
 
-      {/* IMPORT REKORDBOX XML / LOCAL AUDIO MODAL */}
-      {showImportModal && (
-        <div className="modal-backdrop" onClick={() => setShowImportModal(false)}>
-          <div className="ferrite-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head">
-              <div>
-                <div className="modal-eyebrow">ZERO-LOCK-IN MIGRATION</div>
-                <h2>IMPORT AUDIO MASTER OR REKORDBOX `collection.xml`</h2>
-              </div>
-              <button className="modal-close" onClick={() => setShowImportModal(false)}>
-                ✕
-              </button>
-            </div>
+          <DialogFooter className="gap-2 sm:justify-between">
+            <Button variant="outline" loading={auditBusy} onClick={handleRunUsbAudit}>
+              Check drive
+            </Button>
+            <Button loading={usbBusy} onClick={handleRunUsbExport}>
+              Sync USB
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-            <div className="modal-body">
-              <label className="field-label">ANALYZE &amp; ADD LOCAL AUDIO FILE (WAV / FLAC / AIFF / MP3 / M4A)</label>
-              <div className="inline-import-row">
-                <input
-                  className="modal-input"
-                  type="text"
+      {/* ADD TRACKS / IMPORT XML DIALOG */}
+      <Dialog open={showImportDialog} onOpenChange={setShowImportDialog}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Add tracks</DialogTitle>
+            <DialogDescription>
+              Import audio files from disk or migrate a Rekordbox XML library.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex flex-col gap-4 py-1">
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-medium text-foreground">Audio file path</label>
+              <div className="flex gap-2">
+                <Input
                   placeholder="/Users/you/Music/track.wav"
                   value={importAudioInput}
                   onChange={(e) => setImportAudioInput(e.target.value)}
                 />
-                <button
-                  className="hw-btn primary-vermilion"
+                <Button
                   onClick={async () => {
                     if (!importAudioInput.trim()) return;
                     try {
                       const tr = await FerriteApi.importAudioPath(importAudioInput);
                       const fresh = await FerriteApi.bootstrap();
                       setTracks(fresh.tracks);
-                      setStats(fresh.stats);
                       await selectTrackForDeck(tr.id);
                       setImportAudioInput("");
-                      setShowImportModal(false);
-                      setStatusBanner(
-                        `ANALYZED "${tr.title}" // ${tr.bpm.toFixed(2)} BPM // ${tr.lufs.toFixed(1)} LUFS`
-                      );
+                      setShowImportDialog(false);
+                      toast.success(`Added "${tr.title}"`);
                     } catch (err) {
-                      setStatusBanner(`AUDIO IMPORT ERROR: ${String(err)}`);
+                      toast.error(String(err));
                     }
                   }}
                 >
-                  ANALYZE FFT
-                </button>
+                  Add
+                </Button>
               </div>
+            </div>
 
-              <label className="field-label" style={{ marginTop: 16 }}>
-                MIGRATE REKORDBOX `collection.xml` (TRACKS + HOT CUES + LOOPS + PLAYLIST TREE)
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-medium text-foreground">
+                Rekordbox <code className="text-xs">collection.xml</code>
               </label>
-              <div className="inline-import-row">
-                <input
-                  className="modal-input"
-                  type="text"
-                  placeholder="/Users/you/Documents/rekordbox_collection.xml"
+              <div className="flex gap-2">
+                <Input
+                  placeholder="/Users/you/Documents/rekordbox.xml"
                   value={importXmlInput}
                   onChange={(e) => setImportXmlInput(e.target.value)}
                 />
-                <button
-                  className="hw-btn ghost"
+                <Button
+                  variant="secondary"
                   onClick={async () => {
                     if (!importXmlInput.trim()) return;
                     try {
@@ -1206,22 +1475,21 @@ export const App: React.FC = () => {
                       const fresh = await FerriteApi.bootstrap();
                       setTracks(fresh.tracks);
                       setPlaylists(fresh.playlists);
-                      setStats(fresh.stats);
                       setImportXmlInput("");
-                      setShowImportModal(false);
-                      setStatusBanner(`MIGRATED ${tCnt} TRACKS & ${pCnt} PLAYLISTS FROM REKORDBOX XML`);
+                      setShowImportDialog(false);
+                      toast.success(`Imported ${tCnt} tracks and ${pCnt} crates`);
                     } catch (err) {
-                      setStatusBanner(`XML IMPORT ERROR: ${String(err)}`);
+                      toast.error(String(err));
                     }
                   }}
                 >
-                  IMPORT XML
-                </button>
+                  Import
+                </Button>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
