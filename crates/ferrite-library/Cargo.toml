@@ -7,6 +7,8 @@ license.workspace = true
 [dependencies]
 ferrite-types.workspace = true
 ferrite-dsp.workspace = true
+ferrite-pdb.workspace = true
+ferrite-anlz.workspace = true
 rusqlite.workspace = true
 quick-xml.workspace = true
 urlencoding.workspace = true

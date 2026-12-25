@@ -22,15 +22,15 @@ const SIZES = {
     shortcut: 'text-xs',
   },
   default: {
-    panel: 'min-w-48 rounded-xl p-1',
-    row: 'min-h-7 gap-2 rounded-lg px-2 py-1 text-[13px]',
-    check: 'min-h-7 gap-2 rounded-lg py-1 ps-2 pe-8 text-[13px]',
-    mark: 'end-2',
+    panel: 'min-w-52 rounded-xl p-1.5',
+    row: 'min-h-8 gap-2.5 rounded-lg px-2.5 py-1.5 text-[0.875rem] leading-[1.35]',
+    check: 'min-h-8 gap-2.5 rounded-lg py-1.5 ps-2.5 pe-8 text-[0.875rem] leading-[1.35]',
+    mark: 'end-2.5',
 
     inset: 'data-inset:ps-8',
-    icon: "[&_svg:not([class*='size-'])]:size-3.5",
-    label: 'px-2 py-1 text-[11px]',
-    separator: '-mx-1 my-1',
+    icon: "[&_svg:not([class*='size-'])]:size-4",
+    label: 'px-2.5 pt-1.5 pb-1 text-[0.6875rem] tracking-[0.055em] uppercase font-semibold',
+    separator: '-mx-1.5 my-1.5',
     shortcut: 'text-xs',
   },
 } as const

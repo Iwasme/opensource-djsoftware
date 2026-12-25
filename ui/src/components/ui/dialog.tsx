@@ -91,7 +91,7 @@ function DialogOverlay({ className, ...props }: DialogPrimitive.Backdrop.Props) 
 // No default width step: callers set `max-w-*` / `sm:max-w-*`, and the base `max-w-[390px]` yields to either.
 const dialogContentVariants = cva(
   [
-    'fixed top-1/2 left-1/2 z-50 grid max-h-[90vh] w-[calc(100%-2rem)] max-w-[390px] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-[14px] p-5 text-sm',
+    'fixed top-1/2 left-1/2 z-50 grid max-h-[90vh] w-[calc(100%-2rem)] max-w-[420px] -translate-x-1/2 -translate-y-1/2 gap-5 overflow-y-auto rounded-2xl p-6 text-[0.875rem] leading-[1.45]',
     HUD_SURFACE,
   ],
   {
@@ -245,11 +245,11 @@ function DialogFooter({
   )
 }
 
-const dialogTitleVariants = cva('font-semibold tracking-tight', {
+const dialogTitleVariants = cva('font-semibold tracking-[-0.015em] text-balance', {
   variants: {
     size: {
-      default: 'text-[15px] leading-5',
-      lg: 'text-2xl leading-tight text-balance',
+      default: 'text-[1.0625rem] leading-[1.25]',
+      lg: 'text-2xl leading-tight',
     },
   },
   defaultVariants: {
@@ -276,7 +276,7 @@ function DialogDescription({ className, ...props }: DialogPrimitive.Description.
     <DialogPrimitive.Description
       data-slot="dialog-description"
       className={cn(
-        'text-[13px] leading-[1.45] text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground',
+        'text-[0.8125rem] leading-[1.5] text-pretty text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground',
         className,
       )}
       {...props}

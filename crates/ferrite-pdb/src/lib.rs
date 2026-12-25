@@ -1056,7 +1056,7 @@ pub struct ParsedPdbTrack {
     pub analyze_path: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ParsedPdbSummary {
     pub page_size: u32,
     pub total_pages: usize,
@@ -1258,6 +1258,7 @@ pub fn parse_and_verify_pdb(bytes: &[u8]) -> Result<ParsedPdbSummary> {
                                     is_folder,
                                     sort_order,
                                     track_ids: Vec::new(),
+                                    smart_rule: None,
                                 },
                             );
                         }
@@ -1439,6 +1440,7 @@ mod tests {
                 is_folder: true,
                 sort_order: 1,
                 track_ids: vec![],
+                smart_rule: None,
             },
             PlaylistNode {
                 id: 2,
@@ -1447,6 +1449,7 @@ mod tests {
                 is_folder: false,
                 sort_order: 1,
                 track_ids: (1..=40).collect(),
+                smart_rule: None,
             },
         ];
         let snap = ExportSnapshot {
@@ -1454,6 +1457,7 @@ mod tests {
             export_date: "2026-12-24".to_string(),
             tracks,
             playlists,
+            track_matches: vec![],
         };
         let pdb = compile_export_pdb(&snap, &BTreeMap::new()).expect("compile pdb");
         assert_eq!(pdb.len() % PAGE_SIZE, 0);
@@ -1491,6 +1495,7 @@ mod tests {
                 export_date: "2026-12-24".to_string(),
                 tracks,
                 playlists: vec![],
+                track_matches: vec![],
             };
             let bytes = compile_export_pdb(&snap, &BTreeMap::new()).unwrap();
             let summary = parse_and_verify_pdb(&bytes).unwrap();

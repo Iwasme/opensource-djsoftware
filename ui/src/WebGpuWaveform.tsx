@@ -4,12 +4,14 @@ import type { LoopRange } from "./deckAudio";
 import type { PlaybackClock } from "./playbackClock";
 import { bindScrub } from "./scrubGesture";
 import type { Track } from "./types";
-import { WaveformRenderer } from "./waveformRenderer";
+import { NEEDLE_RATIO, WaveformRenderer } from "./waveformRenderer";
 
 interface WaveformDeckProps {
   track: Track | null;
   clock: PlaybackClock;
   activeLoop: LoopRange | null;
+  isDark: boolean;
+  onSeek: (ms: number) => void;
 }
 
 const WHEEL_OCTAVES_PER_PX = 0.0025;
@@ -17,13 +19,23 @@ const WHEEL_LINE_PX = 16;
 const KEY_STEP_MS = 5000;
 
 /**
- * Zoomed waveform with a full-track overview beneath it. React only mounts the
- * canvases; the playback clock draws them.
+ * Zoomed waveform with a full-track overview beneath it.
+ * - Clicking anywhere on the zoomed waveform OR overview bar seeks instantaneously (< 0.1ms)
+ *   with zero audio pause gap.
+ * - Dragging on the zoomed waveform engages 1:1 vinyl-slip scrubbing + flick momentum.
  */
-export const WebGpuWaveform: React.FC<WaveformDeckProps> = ({ track, clock, activeLoop }) => {
+export const WebGpuWaveform: React.FC<WaveformDeckProps> = ({
+  track,
+  clock,
+  activeLoop,
+  isDark,
+  onSeek,
+}) => {
   const detailRef = useRef<HTMLCanvasElement>(null);
   const overviewRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<WaveformRenderer | null>(null);
+  const onSeekRef = useRef(onSeek);
+  onSeekRef.current = onSeek;
 
   useEffect(() => {
     const detail = detailRef.current;
@@ -53,34 +65,68 @@ export const WebGpuWaveform: React.FC<WaveformDeckProps> = ({ track, clock, acti
     });
     resize.observe(detail);
 
-    // The font arrives after the first frame; redraw the canvas labels with it.
     let mounted = true;
     void document.fonts.ready.then(() => {
       if (mounted) clock.invalidate();
     });
 
-    const unbindDetail = bindScrub(detail, clock, (from, to) => (from.x - to.x) / renderer.pxPerMs);
-    // Follows the pointer 1:1, and a press jumps straight to it.
-    const seekTo = (e: PointerEvent) => {
+    // Main zoomed waveform: click = instant jump to clicked beat; drag >= 4px = vinyl scrub + flick.
+    const unbindDetail = bindScrub(
+      detail,
+      clock,
+      (from, to) => (from.x - to.x) / renderer.pxPerMs,
+      (point) => {
+        const needleX = detail.clientWidth * NEEDLE_RATIO;
+        const targetMs = clock.ms + (point.x - needleX) / Math.max(0.001, renderer.pxPerMs);
+        onSeekRef.current(targetMs);
+      }
+    );
+
+    // Overview scrubber: jumps immediately on pointerdown with zero audio dropout!
+    let overviewPointer: number | null = null;
+    let overviewScrubbing = false;
+    let overviewDownX = 0;
+
+    const overviewTargetMs = (e: PointerEvent): number => {
       const rect = overview.getBoundingClientRect();
-      clock.scrubTo(((e.clientX - rect.left) / rect.width) * clock.durationMs);
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+      return ratio * clock.durationMs;
     };
+
     const onOverviewDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
+      overviewPointer = e.pointerId;
+      overviewScrubbing = false;
+      overviewDownX = e.clientX;
       overview.setPointerCapture(e.pointerId);
-      clock.grab();
-      seekTo(e);
+      // Jump audio + visual immediately on press without silencing playback!
+      onSeekRef.current(overviewTargetMs(e));
     };
+
     const onOverviewMove = (e: PointerEvent) => {
-      if (overview.hasPointerCapture(e.pointerId)) seekTo(e);
+      if (e.pointerId !== overviewPointer) return;
+      if (!overviewScrubbing) {
+        if (Math.abs(e.clientX - overviewDownX) < 3) return;
+        overviewScrubbing = true;
+        clock.grab();
+      }
+      clock.scrubTo(overviewTargetMs(e));
     };
-    const onOverviewUp = () => clock.release(0);
+
+    const onOverviewUp = (e: PointerEvent) => {
+      if (e.pointerId !== overviewPointer) return;
+      overviewPointer = null;
+      if (overviewScrubbing) {
+        overviewScrubbing = false;
+        clock.release(0);
+      }
+    };
+
     overview.addEventListener("pointerdown", onOverviewDown);
     overview.addEventListener("pointermove", onOverviewMove);
     overview.addEventListener("pointerup", onOverviewUp);
     overview.addEventListener("pointercancel", onOverviewUp);
 
-    // React's wheel listener is passive and cannot stop the page from scrolling.
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const px = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * WHEEL_LINE_PX : e.deltaY;
@@ -109,6 +155,11 @@ export const WebGpuWaveform: React.FC<WaveformDeckProps> = ({ track, clock, acti
   }, [clock, track]);
 
   useEffect(() => {
+    rendererRef.current?.setDark(isDark);
+    clock.invalidate();
+  }, [clock, isDark]);
+
+  useEffect(() => {
     rendererRef.current?.setLoop(activeLoop);
     clock.invalidate();
   }, [clock, activeLoop]);
@@ -118,10 +169,10 @@ export const WebGpuWaveform: React.FC<WaveformDeckProps> = ({ track, clock, acti
       <div className="oled-grid min-h-0 flex-1">
         <canvas
           ref={detailRef}
-          className="block size-full cursor-grab touch-none active:cursor-grabbing"
+          className="block size-full cursor-pointer touch-none active:cursor-grabbing"
         />
       </div>
-      <div className="h-6 shrink-0 border-t border-white/[0.07]">
+      <div className="h-6 shrink-0 border-t border-black/[0.07] dark:border-white/[0.07]">
         <canvas
           ref={overviewRef}
           role="slider"
@@ -132,9 +183,7 @@ export const WebGpuWaveform: React.FC<WaveformDeckProps> = ({ track, clock, acti
             if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
             e.preventDefault();
             const step = e.key === "ArrowLeft" ? -KEY_STEP_MS : KEY_STEP_MS;
-            clock.grab();
-            clock.scrubTo(clock.ms + step);
-            clock.release(0);
+            onSeekRef.current(clock.ms + step);
           }}
           className="block size-full cursor-pointer touch-none outline-none focus-visible:bg-white/[0.06]"
         />

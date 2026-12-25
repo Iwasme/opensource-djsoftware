@@ -8,6 +8,7 @@ import { bandsAt } from "./waveformRenderer";
 interface JogRingProps {
   track: Track | null;
   clock: PlaybackClock;
+  isDark: boolean;
 }
 
 const TAU = Math.PI * 2;
@@ -54,7 +55,7 @@ function barPosition(track: Track, ms: number): string {
 }
 
 /** Turntable platter: turns with the track, breathes with it, and scrubs it when dragged. */
-export const JogRing: React.FC<JogRingProps> = ({ track, clock }) => {
+export const JogRing: React.FC<JogRingProps> = ({ track, clock, isDark }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const positionRef = useRef<HTMLSpanElement>(null);
   const levelsRef = useRef([0, 0, 0]);
@@ -82,22 +83,22 @@ export const JogRing: React.FC<JogRingProps> = ({ track, clock }) => {
       ctx.translate(width / 2, height / 2);
 
       ctx.lineWidth = u;
-      ctx.strokeStyle = "rgba(255,255,255,0.34)";
+      ctx.strokeStyle = isDark ? "rgba(255,255,255,0.34)" : "rgba(15,23,42,0.28)";
       ctx.beginPath();
       ctx.arc(0, 0, radius * 0.2, 0, TAU);
       ctx.stroke();
-      ctx.strokeStyle = "rgba(255,255,255,0.08)";
+      ctx.strokeStyle = isDark ? "rgba(255,255,255,0.08)" : "rgba(15,23,42,0.08)";
       ctx.beginPath();
       ctx.arc(0, 0, radius * 0.28, 0, TAU);
       ctx.stroke();
 
       const size = radius * 0.1;
       const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, radius * 0.27);
-      halo.addColorStop(0, `rgba(255,90,38,${0.2 + levels[0] * 0.5})`);
-      halo.addColorStop(1, "rgba(255,90,38,0)");
+      halo.addColorStop(0, `rgba(232,74,24,${(isDark ? 0.22 : 0.16) + levels[0] * 0.45})`);
+      halo.addColorStop(1, "rgba(232,74,24,0)");
       ctx.fillStyle = halo;
       ctx.fillRect(-radius * 0.27, -radius * 0.27, radius * 0.54, radius * 0.54);
-      ctx.fillStyle = "#ff5a3c";
+      ctx.fillStyle = isDark ? "#ff5a3c" : "#e84a18";
       ctx.beginPath();
       ctx.roundRect(-size / 2, -size / 2, size, size, size * 0.18);
       ctx.fill();
@@ -105,14 +106,14 @@ export const JogRing: React.FC<JogRingProps> = ({ track, clock }) => {
       // Everything from here on is on the platter.
       ctx.rotate((still ? 0 : (ms / REVOLUTION_MS) * TAU) - Math.PI / 2);
 
-      ctx.strokeStyle = "rgba(255,255,255,0.4)";
+      ctx.strokeStyle = isDark ? "rgba(255,255,255,0.4)" : "rgba(15,23,42,0.32)";
       ctx.setLineDash([1.5 * u, 3 * u]);
       ctx.beginPath();
       ctx.arc(0, 0, radius * 0.58, 0, TAU);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.fillStyle = "#fb923c";
+      ctx.fillStyle = isDark ? "#fb923c" : "#e84a18";
       ctx.beginPath();
       ctx.arc(radius * 0.58, 0, 2.25 * u, 0, TAU);
       ctx.fill();
@@ -121,7 +122,7 @@ export const JogRing: React.FC<JogRingProps> = ({ track, clock }) => {
       const reach = radius - inner;
       ctx.lineWidth = 1.75 * u;
       ctx.lineCap = "round";
-      ctx.strokeStyle = "rgba(232,230,225,0.86)";
+      ctx.strokeStyle = isDark ? "rgba(232,230,225,0.86)" : "rgba(15,23,42,0.78)";
       ctx.beginPath();
       for (let bar = 0; bar < BARS; bar++) {
         const level =
@@ -171,23 +172,22 @@ export const JogRing: React.FC<JogRingProps> = ({ track, clock }) => {
       resize.disconnect();
       unbind();
     };
-  }, [clock, track]);
+  }, [clock, track, isDark]);
 
   return (
-    <div className="telemetry relative h-full w-[176px] shrink-0 border-l border-white/[0.07] text-white/40">
+    <div className="telemetry relative hidden h-full w-[168px] shrink-0 border-s border-black/[0.07] text-slate-500 min-[900px]:block dark:border-white/[0.07] dark:text-white/45">
       <canvas
         ref={canvasRef}
         className="block size-full cursor-grab touch-none active:cursor-grabbing"
       />
-      <span className="pointer-events-none absolute top-2 left-2.5">33⅓</span>
-      <span className="pointer-events-none absolute top-2 right-2.5">
+      <span className="pointer-events-none absolute top-2 start-2.5">Platter</span>
+      <span className="pointer-events-none absolute top-2 end-2.5">
         {track && track.format !== "Unknown" ? track.format.toUpperCase() : ""}
       </span>
-      <span
-        ref={positionRef}
-        className="pointer-events-none absolute bottom-2 left-2.5 text-[#fb923c]"
-      />
-      <span className="pointer-events-none absolute right-2.5 bottom-2">
+      <span className="pointer-events-none absolute start-2.5 bottom-2">
+        Bar <span ref={positionRef} className="text-phosphor-ink" />
+      </span>
+      <span className="pointer-events-none absolute end-2.5 bottom-2">
         {track ? `${(track.sample_rate / 1000).toFixed(1)} kHz` : ""}
       </span>
     </div>

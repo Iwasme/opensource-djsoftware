@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use chrono::Utc;
 use ferrite_anlz::{compile_anlz_bundle, parse_and_verify_anlz, verify_anlz_bundle};
-use ferrite_dsp::transcode_to_cdj_wav;
+use ferrite_dsp::{is_wav_header_strict_cdj_pcm, transcode_to_cdj_wav_with_gain};
 use ferrite_onelib::{OneLibTrackPaths, compile_onelibrary_db, verify_onelibrary_db};
 use ferrite_pdb::{
     TrackUsbPaths, compile_devsetting_dat, compile_export_pdb, parse_and_verify_pdb,
@@ -55,6 +55,10 @@ pub struct UsbExportOptions {
     pub include_onelibrary: bool,
     /// Filter export to specific playlist IDs (`None` = export entire collection & all playlists).
     pub selected_playlist_ids: Option<Vec<u32>>,
+    /// Apply non-destructive True-Peak-safe (`-1.0 dBTP` ceiling) `-9.5 LUFS` loudness matching
+    /// on exported USB audio so DJs don't have to ride CDJ trim knobs on quiet vinyl rips.
+    #[serde(default)]
+    pub match_usb_loudness: bool,
 }
 
 impl Default for UsbExportOptions {
@@ -64,6 +68,7 @@ impl Default for UsbExportOptions {
             allow_flac: true,
             include_onelibrary: true,
             selected_playlist_ids: None,
+            match_usb_loudness: false,
         }
     }
 }
@@ -71,6 +76,8 @@ impl Default for UsbExportOptions {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct SyncManifest {
     files: BTreeMap<String, String>, // usb_audio_path -> content_hash
+    #[serde(default)]
+    anlz_hashes: BTreeMap<String, String>, // usb_anlz_dat_path -> blake3(cues+grid+waveform)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,6 +90,8 @@ pub struct UsbExportReport {
     pub audio_files_skipped_incremental: usize,
     pub audio_files_transcoded_to_cdj_wav: usize,
     pub anlz_files_written: usize,
+    #[serde(default)]
+    pub anlz_files_skipped_incremental: usize,
     pub pdb_size_bytes: usize,
     pub pdb_pages_verified: usize,
     pub onelibrary_verified: bool,
@@ -156,6 +165,27 @@ pub fn export_to_usb(
         snapshot.export_date = Utc::now().format("%Y-%m-%d").to_string();
     }
 
+    // Guard against duplicate sibling playlists (prevents Rekordbox 7.0–7.2.x duplicate-playlist corruption)
+    {
+        let mut deduped: Vec<ferrite_types::PlaylistNode> = Vec::with_capacity(snapshot.playlists.len());
+        for node in snapshot.playlists.drain(..) {
+            if let Some(existing) = deduped.iter_mut().find(|p| {
+                p.parent_id == node.parent_id
+                    && p.is_folder == node.is_folder
+                    && p.name.eq_ignore_ascii_case(&node.name)
+            }) {
+                for tid in node.track_ids {
+                    if !existing.track_ids.contains(&tid) {
+                        existing.track_ids.push(tid);
+                    }
+                }
+            } else {
+                deduped.push(node);
+            }
+        }
+        snapshot.playlists = deduped;
+    }
+
     // Filter playlists & tracks if specific playlists were chosen
     if let Some(ref selected_ids) = options.selected_playlist_ids {
         if !selected_ids.is_empty() {
@@ -214,12 +244,21 @@ pub fn export_to_usb(
 
         let src_path = Path::new(&track.source_path);
         let src_exists = src_path.exists();
+        // Catch Bandcamp / DAW `WAVE_FORMAT_EXTENSIBLE` (0xFFFE) or IEEE Float (0x0003) WAVs
+        // that look like 44.1kHz/24b to Rekordbox yet throw E-8305 on CDJs!
+        let wav_extensible_or_float = src_exists
+            && track.format == CdjaudioFormat::Wav
+            && !is_wav_header_strict_cdj_pcm(src_path);
+        let needs_loudness_bake =
+            src_exists && options.match_usb_loudness && (track.lufs - (-9.5)).abs() > 1.2;
         let needs_transcode = src_exists
-            && !track.format.is_universal_cdj_safe(
-                track.sample_rate,
-                track.bit_depth,
-                options.allow_flac,
-            );
+            && (wav_extensible_or_float
+                || needs_loudness_bake
+                || !track.format.is_universal_cdj_safe(
+                    track.sample_rate,
+                    track.bit_depth,
+                    options.allow_flac,
+                ));
 
         let target_format = if needs_transcode {
             CdjaudioFormat::Wav
@@ -238,10 +277,11 @@ pub fn export_to_usb(
             .join(&usb_file_name);
 
         let sync_token = format!(
-            "{}:{}:{}",
+            "{}:{}:{}:{}",
             track.content_hash,
             target_format.extension(),
-            options.allow_flac
+            options.allow_flac,
+            options.match_usb_loudness
         );
 
         if dst_audio_fs.exists()
@@ -249,6 +289,12 @@ pub fn export_to_usb(
             && manifest.files.get(&usb_audio_rel) == Some(&sync_token)
         {
             audio_skipped += 1;
+            if needs_transcode {
+                track.format = CdjaudioFormat::Wav;
+                track.sample_rate = 44_100;
+                track.bit_depth = 16;
+                track.bitrate_kbps = 1411;
+            }
             if let Ok(meta) = fs::metadata(&dst_audio_fs) {
                 track.file_size = meta.len();
             }
@@ -257,7 +303,12 @@ pub fn export_to_usb(
                 fs::create_dir_all(parent)?;
             }
             if needs_transcode {
-                let bytes = transcode_to_cdj_wav(src_path, &dst_audio_fs)?;
+                let target_lufs = if options.match_usb_loudness {
+                    Some(-9.5f32)
+                } else {
+                    None
+                };
+                let bytes = transcode_to_cdj_wav_with_gain(src_path, &dst_audio_fs, target_lufs)?;
                 track.format = CdjaudioFormat::Wav;
                 track.sample_rate = 44_100;
                 track.bit_depth = 16;
@@ -273,6 +324,39 @@ pub fn export_to_usb(
                 total_bytes_written += bytes;
             }
             manifest.files.insert(usb_audio_rel.clone(), sync_token);
+        }
+
+        // Hard anti-Rekordbox-7.2.18 guard: NEVER allow database entries on USB without verified audio bytes!
+        if src_exists {
+            let copied_meta = fs::metadata(&dst_audio_fs).map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!(
+                        "Pre-flight halted: USB audio file missing after transfer ({}): {e}",
+                        dst_audio_fs.display()
+                    ),
+                )
+            })?;
+            if copied_meta.len() == 0 {
+                return Err(SyncError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!(
+                        "Pre-flight halted: 0-byte audio file on USB ({})",
+                        dst_audio_fs.display()
+                    ),
+                )));
+            }
+        }
+
+        // Mirror structured My Tags into the USB comment suffix (`/* tag1 / tag2 */`) so legacy
+        // CDJ-2000NXS2 / XDJ-RX hardware text search finds My Tags just like CDJ-3000 / XDJ-AZ!
+        if !track.tags.is_empty() && !track.comment.contains("/*") {
+            let tag_block = format!("/* {} */", track.tags.join(" / "));
+            track.comment = if track.comment.trim().is_empty() {
+                tag_block
+            } else {
+                format!("{} {tag_block}", track.comment.trim())
+            };
         }
 
         let bucket = format!("P{:03}", track.id % 1000);
@@ -317,24 +401,40 @@ pub fn export_to_usb(
     let pdb_bytes = compile_export_pdb(&snapshot, &pdb_paths)?;
     let pdb_summary = parse_and_verify_pdb(&pdb_bytes)?;
 
-    // 5. Write verified `ANLZ` files + `DEVSETTING.DAT` + `export.pdb` atomically
+    // 5. Write verified `ANLZ` files (delta-skipping unchanged tracks!) + `DEVSETTING.DAT` + `export.pdb` atomically
     write_atomic_with_fsync(&pioneer_dir.join("DEVSETTING.DAT"), &devsetting_bytes)?;
     total_bytes_written += devsetting_bytes.len() as u64;
 
     let mut anlz_files_written = 0usize;
+    let mut anlz_files_skipped = 0usize;
     for (track_id, bundle) in &compiled_anlz {
-        let dat_rel = pdb_paths[track_id]
-            .usb_anlz_dat_path
-            .trim_start_matches('/');
+        let dat_key = pdb_paths[track_id].usb_anlz_dat_path.clone();
+        let dat_rel = dat_key.trim_start_matches('/');
         let dat_fs = usb_root.join(dat_rel);
         let ext_fs = dat_fs.with_extension("EXT");
         let two_ex_fs = dat_fs.with_extension("2EX");
+
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&bundle.dat);
+        hasher.update(&bundle.ext);
+        hasher.update(&bundle.two_ex);
+        let bundle_hash = hasher.finalize().to_hex().to_string();
+
+        if dat_fs.is_file()
+            && ext_fs.is_file()
+            && two_ex_fs.is_file()
+            && manifest.anlz_hashes.get(&dat_key) == Some(&bundle_hash)
+        {
+            anlz_files_skipped += 3;
+            continue;
+        }
 
         write_atomic_with_fsync(&dat_fs, &bundle.dat)?;
         write_atomic_with_fsync(&ext_fs, &bundle.ext)?;
         write_atomic_with_fsync(&two_ex_fs, &bundle.two_ex)?;
         total_bytes_written += (bundle.dat.len() + bundle.ext.len() + bundle.two_ex.len()) as u64;
         anlz_files_written += 3;
+        manifest.anlz_hashes.insert(dat_key, bundle_hash);
     }
 
     write_atomic_with_fsync(&rekordbox_dir.join("export.pdb"), &pdb_bytes)?;
@@ -371,6 +471,7 @@ pub fn export_to_usb(
         audio_files_skipped_incremental: audio_skipped,
         audio_files_transcoded_to_cdj_wav: audio_transcoded,
         anlz_files_written,
+        anlz_files_skipped_incremental: anlz_files_skipped,
         pdb_size_bytes: pdb_bytes.len(),
         pdb_pages_verified: pdb_summary.total_pages,
         onelibrary_verified,
@@ -561,7 +662,9 @@ mod tests {
                 is_folder: false,
                 sort_order: 1,
                 track_ids: vec![1],
+                smart_rule: None,
             }],
+            track_matches: vec![],
         };
 
         let opts = UsbExportOptions::default();
@@ -571,10 +674,12 @@ mod tests {
         assert_eq!(rep1.anlz_files_written, 3);
         assert!(rep1.onelibrary_verified);
 
-        // Second sync must detect BLAKE3 match and skip re-copying audio!
+        // Second sync must detect BLAKE3 match and skip re-copying BOTH audio AND unchanged ANLZ bundles!
         let rep2 = export_to_usb(snap, &usb_dir, &opts).expect("incremental export");
         assert_eq!(rep2.audio_files_copied, 0);
         assert_eq!(rep2.audio_files_skipped_incremental, 1);
+        assert_eq!(rep2.anlz_files_written, 0);
+        assert_eq!(rep2.anlz_files_skipped_incremental, 3);
 
         // Run full cold-disk USB health audit
         let health = inspect_usb_health(&usb_dir);
@@ -582,5 +687,24 @@ mod tests {
         assert_eq!(health.pdb_tracks, 1);
         assert_eq!(health.onelibrary_tracks, 1);
         assert_eq!(health.anlz_verified_count, 3);
+    }
+
+    #[test]
+    fn test_wave_format_extensible_0xfffe_is_caught_and_sanitized() {
+        let tmp = tempfile::tempdir().unwrap();
+        let valid_wav = tmp.path().join("clean.wav");
+        synthesize_club_demo_wav(&valid_wav, 132.0, 55.0, 2).unwrap();
+        assert!(is_wav_header_strict_cdj_pcm(&valid_wav));
+
+        // Mutate wFormatTag (bytes 20..22 of canonical RIFF WAV) to 0xFFFE (WAVE_FORMAT_EXTENSIBLE)
+        let mut bytes = fs::read(&valid_wav).unwrap();
+        bytes[20] = 0xFE;
+        bytes[21] = 0xFF;
+        let bad_wav = tmp.path().join("bandcamp_extensible.wav");
+        fs::write(&bad_wav, bytes).unwrap();
+        assert!(
+            !is_wav_header_strict_cdj_pcm(&bad_wav),
+            "0xFFFE WAV header must be flagged as non-CDJ-safe"
+        );
     }
 }

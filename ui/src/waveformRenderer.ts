@@ -6,17 +6,42 @@ type Bands = [low: number, mid: number, high: number];
 /** The playhead sits this far across the detail view, leaving room to look ahead. */
 export const NEEDLE_RATIO = 0.24;
 
-const OLED = {
+const THEME_DARK = {
   phosphor: "#ff5a26",
-  silver: "rgba(236,234,229,0.88)",
+  hotCue: "#fb923c",
+  curveCore: "#ff7a42",
+  highTransient: "rgba(236,234,229,0.88)",
+  bodyStops: ["#a8744a", "#5e5048", "#45403c"] as const,
   memory: "#c9c6bf",
-  played: "rgba(9,10,12,0.58)",
+  played: "rgba(9,10,12,0.56)",
   axis: "rgba(255,255,255,0.07)",
   downbeat: "rgba(255,255,255,0.085)",
   beat: "rgba(255,255,255,0.032)",
-  ruler: "rgba(255,255,255,0.34)",
-} as const;
-const phosphor = (alpha: number) => `rgba(255,90,38,${alpha})`;
+  rulerRgb: "255,255,255",
+  rulerAlpha: 0.36,
+  overviewRest: "rgba(255,255,255,0.20)",
+  overviewPlayed: "rgba(236,234,229,0.74)",
+};
+
+const THEME_WHITE = {
+  phosphor: "#e84a18",
+  hotCue: "#d94111",
+  curveCore: "#e84a18",
+  highTransient: "rgba(15,23,42,0.82)",
+  bodyStops: ["#64748b", "#94a3b8", "#cbd5e1"] as const,
+  memory: "#475569",
+  played: "rgba(246,247,249,0.56)",
+  axis: "rgba(15,23,42,0.09)",
+  downbeat: "rgba(15,23,42,0.11)",
+  beat: "rgba(15,23,42,0.045)",
+  rulerRgb: "15,23,42",
+  rulerAlpha: 0.44,
+  overviewRest: "rgba(15,23,42,0.18)",
+  overviewPlayed: "rgba(15,23,42,0.72)",
+};
+
+const phosphor = (alpha: number, dark = true) =>
+  dark ? `rgba(255,90,38,${alpha})` : `rgba(232,74,24,${alpha})`;
 
 const FONT = `"Geist Mono", ui-monospace, "SF Mono", Menlo, monospace`;
 
@@ -97,8 +122,15 @@ class WaveTiles {
   private pxPerMs = 1;
   private height = 0;
   private dpr = 1;
+  private isDark = true;
   /** Bar pitch in device pixels, whole so every bar lands on the pixel grid. */
   step = BAR_STEP;
+
+  setDark(isDark: boolean): void {
+    if (this.isDark === isDark) return;
+    this.isDark = isDark;
+    this.clear();
+  }
 
   get width(): number {
     return this.step * BARS_PER_TILE;
@@ -194,16 +226,17 @@ class WaveTiles {
       if (highH > barW) highs.roundRect(x, mid - highH, barW, highH * 2, barW / 2);
     }
 
-    // Graphite at the axis, warming to amber where the bars reach furthest.
+    const palette = this.isDark ? THEME_DARK : THEME_WHITE;
+    const [edgeStop, midStop, coreStop] = palette.bodyStops;
     const tone = ctx.createLinearGradient(0, mid - reach, 0, mid + reach);
-    tone.addColorStop(0, "#a8744a");
-    tone.addColorStop(0.3, "#5e5048");
-    tone.addColorStop(0.5, "#45403c");
-    tone.addColorStop(0.7, "#5e5048");
-    tone.addColorStop(1, "#a8744a");
+    tone.addColorStop(0, edgeStop);
+    tone.addColorStop(0.3, midStop);
+    tone.addColorStop(0.5, coreStop);
+    tone.addColorStop(0.7, midStop);
+    tone.addColorStop(1, edgeStop);
     ctx.fillStyle = tone;
     ctx.fill(body);
-    ctx.fillStyle = OLED.silver;
+    ctx.fillStyle = palette.highTransient;
     ctx.fill(highs);
   }
 
@@ -246,13 +279,14 @@ class WaveTiles {
       [y0, y1, y2] = [y1, y2, y3];
     }
 
+    const palette = this.isDark ? THEME_DARK : THEME_WHITE;
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
     const strokes: [width: number, color: string][] = [
-      [13, phosphor(0.05)],
-      [8, phosphor(0.09)],
-      [4.5, phosphor(0.2)],
-      [1.75, "#ff7a42"],
+      [13, phosphor(this.isDark ? 0.05 : 0.06, this.isDark)],
+      [8, phosphor(this.isDark ? 0.09 : 0.11, this.isDark)],
+      [4.5, phosphor(this.isDark ? 0.2 : 0.22, this.isDark)],
+      [1.75, palette.curveCore],
     ];
     for (const [width, color] of strokes) {
       ctx.lineWidth = width * this.dpr;
@@ -275,6 +309,14 @@ export class WaveformRenderer {
   private durationMs = 1000;
   private loop: LoopRange | null = null;
   private dpr = 1;
+  private isDark = true;
+
+  setDark(isDark: boolean): void {
+    if (this.isDark === isDark) return;
+    this.isDark = isDark;
+    this.tiles.setDark(isDark);
+    this.overviewStale = true;
+  }
 
   private octaves = ZOOM_DEFAULT_OCTAVES;
   private zoom = 2 ** ZOOM_DEFAULT_OCTAVES;
@@ -373,8 +415,9 @@ export class WaveformRenderer {
     const left = ms * scale - needle;
     const x = (t: number) => t * scale - left;
 
+    const palette = this.isDark ? THEME_DARK : THEME_WHITE;
     ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = OLED.axis;
+    ctx.fillStyle = palette.axis;
     ctx.fillRect(0, Math.round(top + (height - top) / 2), width, 1);
     if (this.track) {
       this.drawGrid(ctx, this.track, x, top);
@@ -383,7 +426,7 @@ export class WaveformRenderer {
 
     this.blitTiles(ctx, left, top, zooming);
 
-    ctx.fillStyle = OLED.played;
+    ctx.fillStyle = palette.played;
     ctx.fillRect(0, top, needle, height - top);
 
     if (this.track) this.drawCues(ctx, this.track, x, top);
@@ -391,13 +434,13 @@ export class WaveformRenderer {
     if (this.glow > 0) {
       const halo = 16 * u;
       const light = ctx.createLinearGradient(needle - halo, 0, needle + halo, 0);
-      light.addColorStop(0, phosphor(0));
-      light.addColorStop(0.5, phosphor(0.26 * this.glow));
-      light.addColorStop(1, phosphor(0));
+      light.addColorStop(0, phosphor(0, this.isDark));
+      light.addColorStop(0.5, phosphor(0.24 * this.glow, this.isDark));
+      light.addColorStop(1, phosphor(0, this.isDark));
       ctx.fillStyle = light;
       ctx.fillRect(needle - halo, 0, halo * 2, height);
     }
-    ctx.fillStyle = OLED.phosphor;
+    ctx.fillStyle = palette.phosphor;
     ctx.fillRect(needle - 0.75 * u, 0, 1.5 * u, height);
   }
 
@@ -459,18 +502,19 @@ export class WaveformRenderer {
       Math.ceil(lead + width / beatPx)
     );
 
+    const palette = this.isDark ? THEME_DARK : THEME_WHITE;
     const needle = Math.round(width * NEEDLE_RATIO);
     ctx.font = `500 ${9.5 * u}px ${FONT}`;
     ctx.textBaseline = "middle";
     for (let b = first; b <= last; b++) {
       const bx = x(track.first_beat_ms + b * beatMs);
       const downbeat = ((b % 4) + 4) % 4 === 0;
-      ctx.fillStyle = downbeat ? OLED.downbeat : OLED.beat;
+      ctx.fillStyle = downbeat ? palette.downbeat : palette.beat;
       ctx.fillRect(bx, downbeat ? top - 6 * u : top, u, height);
       if (downbeat && b >= 0) {
         const beamClear = Math.min(1, Math.max(0, (Math.abs(bx + 12 * u - needle) - 8 * u) / (16 * u)));
         if (beamClear > 0.02) {
-          ctx.fillStyle = `rgba(255,255,255,${(0.34 * beamClear).toFixed(3)})`;
+          ctx.fillStyle = `rgba(${palette.rulerRgb},${(palette.rulerAlpha * beamClear).toFixed(3)})`;
           ctx.fillText(`${b / 4 + 1}.1`, bx + 5 * u, top / 2 + u);
         }
       }
@@ -488,9 +532,9 @@ export class WaveformRenderer {
       const from = x(startMs);
       const to = x(endMs);
       if (to < 0 || from > width) return;
-      ctx.fillStyle = phosphor(alpha);
+      ctx.fillStyle = phosphor(alpha, this.isDark);
       ctx.fillRect(from, top, to - from, height - top);
-      ctx.fillStyle = phosphor(alpha * 5);
+      ctx.fillStyle = phosphor(alpha * 5, this.isDark);
       ctx.fillRect(from, top, to - from, this.dpr);
     };
     for (const cue of track.cues) {
@@ -507,6 +551,7 @@ export class WaveformRenderer {
   ): void {
     const { width, height } = this.detailCanvas;
     const u = this.dpr;
+    const palette = this.isDark ? THEME_DARK : THEME_WHITE;
     ctx.font = `500 ${10 * u}px ${FONT}`;
     ctx.textBaseline = "middle";
     for (const cue of track.cues) {
@@ -515,7 +560,7 @@ export class WaveformRenderer {
       const hot = cue.hot_cue >= 1;
       const name = hot ? String.fromCharCode(64 + cue.hot_cue) : "M";
       const label = cue.comment ? `${name} · ${cue.comment}` : name;
-      ctx.fillStyle = hot ? "#fb923c" : OLED.memory;
+      ctx.fillStyle = hot ? palette.hotCue : palette.memory;
       ctx.fillRect(cx, top, u, height - top);
 
       // Hot cues label at the top, memory cues at the bottom, so they never collide.
@@ -543,12 +588,13 @@ export class WaveformRenderer {
     ctx.drawImage(this.overviewRest, 0, 0);
     if (playX > 0) ctx.drawImage(this.overviewPlayed, 0, 0, playX, height, 0, 0, playX, height);
 
+    const palette = this.isDark ? THEME_DARK : THEME_WHITE;
     if (!this.track) return;
     for (const cue of this.track.cues) {
-      ctx.fillStyle = cue.hot_cue >= 1 ? "#fb923c" : OLED.memory;
+      ctx.fillStyle = cue.hot_cue >= 1 ? palette.hotCue : palette.memory;
       ctx.fillRect(Math.min(width - 1.5 * u, x(cue.time_ms)), 0, 1.5 * u, 4 * u);
     }
-    ctx.fillStyle = OLED.phosphor;
+    ctx.fillStyle = palette.phosphor;
     ctx.fillRect(Math.max(0, Math.min(width - 1.5 * u, playX - 0.75 * u)), 0, 1.5 * u, height);
   }
 
@@ -577,7 +623,8 @@ export class WaveformRenderer {
       ctx.fillStyle = color;
       ctx.fill(bars);
     };
-    paint(this.overviewRest, "rgba(255,255,255,0.2)");
-    paint(this.overviewPlayed, "rgba(236,234,229,0.72)");
+    const palette = this.isDark ? THEME_DARK : THEME_WHITE;
+    paint(this.overviewRest, palette.overviewRest);
+    paint(this.overviewPlayed, palette.overviewPlayed);
   }
 }

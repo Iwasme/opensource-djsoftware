@@ -1,14 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
-import type {
-  BootstrapPayload,
-  PlaylistNode,
-  Track,
-  TrackColorName,
-  UsbExportOptions,
-  UsbExportReport,
-  UsbHealthReport,
-  UsbVolumeCandidate,
-  WaveformAnalysis,
+import {
+  isHarmonicCamelotMatch,
+  CAMELOT_MAP,
+  type BootstrapPayload,
+  type CuePoint,
+  type LibraryMaintenanceReport,
+  type PlaylistNode,
+  type SmartPlaylistRule,
+  type Track,
+  type TrackColorName,
+  type TrackMatch,
+  type UsbExportOptions,
+  type UsbExportReport,
+  type UsbHealthReport,
+  type UsbVolumeCandidate,
+  type WaveformAnalysis,
 } from "./types";
 
 export function isTauriRuntime(): boolean {
@@ -143,6 +149,8 @@ const COLOR_FROM_ID: TrackColorName[] = [
   "Blue",
   "Purple",
 ];
+
+const browserBlobUrls = new Map<number, string>();
 
 let browserTracks: Track[] = [
   {
@@ -556,23 +564,80 @@ let browserPlaylists: PlaylistNode[] = [
     sort_order: 3,
     track_ids: [3, 6, 2],
   },
+  {
+    id: 5,
+    parent_id: 0,
+    name: "Peak Time Weapons",
+    is_folder: false,
+    sort_order: 2,
+    track_ids: [1, 2],
+    smart_rule: {
+      required_tags: ["Peak"],
+      excluded_tags: [],
+      bpm_min: 134,
+      bpm_max: null,
+      min_rating: null,
+      harmonic_key: null,
+    },
+  },
 ];
+
+let browserTrackMatches: TrackMatch[] = [
+  { track_a_id: 1, track_b_id: 5, note: "Swap bass at bar 33" },
+  { track_a_id: 1, track_b_id: 2, note: "Peak percussion lift" },
+  { track_a_id: 4, track_b_id: 6, note: "Morning groove blend" },
+];
+
+function evaluateBrowserSmartPlaylists(): PlaylistNode[] {
+  return browserPlaylists.map((pl) => {
+    if (!pl.smart_rule) return pl;
+    const rule = pl.smart_rule;
+    const targetKeyId = rule.harmonic_key
+      ? Number(
+          Object.entries(CAMELOT_MAP).find(
+            ([, v]) => v.camelot.toUpperCase() === rule.harmonic_key?.toUpperCase()
+          )?.[0] ?? 0
+        ) || null
+      : null;
+
+    const matched = browserTracks
+      .filter((tr) => {
+        if (rule.min_rating !== null && tr.rating < rule.min_rating) return false;
+        if (rule.bpm_min !== null && tr.bpm < rule.bpm_min) return false;
+        if (rule.bpm_max !== null && tr.bpm > rule.bpm_max) return false;
+        if (targetKeyId && !isHarmonicCamelotMatch(tr.key?.id, targetKeyId)) return false;
+        for (const req of rule.required_tags) {
+          if (!tr.tags.some((tg) => tg.toLowerCase() === req.toLowerCase())) return false;
+        }
+        for (const exc of rule.excluded_tags) {
+          if (tr.tags.some((tg) => tg.toLowerCase() === exc.toLowerCase())) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => a.bpm - b.bpm)
+      .map((t) => t.id);
+
+    return { ...pl, track_ids: matched };
+  });
+}
 
 export const FerriteApi = {
   async bootstrap(): Promise<BootstrapPayload> {
     if (isTauriRuntime()) {
       return invoke<BootstrapPayload>("bootstrap_studio");
     }
+    const evaluatedPlaylists = evaluateBrowserSmartPlaylists();
     return {
       stats: {
         total_tracks: browserTracks.length,
-        total_playlists: browserPlaylists.filter((p) => !p.is_folder).length,
+        total_playlists: evaluatedPlaylists.filter((p) => !p.is_folder).length,
         total_cues: browserTracks.reduce((a, t) => a + t.cues.length, 0),
         avg_bpm: 135.1,
         total_duration_secs: browserTracks.reduce((a, t) => a + t.duration_secs, 0),
       },
       tracks: browserTracks,
-      playlists: browserPlaylists,
+      playlists: evaluatedPlaylists,
+      track_matches: browserTrackMatches,
       usb_volumes: [
         {
           name: "CLUB_MAIN_A",
@@ -600,7 +665,7 @@ export const FerriteApi = {
     if (isTauriRuntime()) {
       return invoke<string>("load_track_audio_base64", { trackId });
     }
-    return null;
+    return browserBlobUrls.get(trackId) ?? null;
   },
 
   async updateTrackPrep(input: {
@@ -637,19 +702,26 @@ export const FerriteApi = {
     comment: string;
     color_id: number;
     loop_beats: number;
+    is_active_loop?: boolean;
   }): Promise<Track> {
     if (isTauriRuntime()) {
-      return invoke<Track>("set_cue_point_cmd", { input });
+      return invoke<Track>("set_cue_point_cmd", {
+        input: { ...input, is_active_loop: Boolean(input.is_active_loop) },
+      });
     }
     browserTracks = browserTracks.map((t) => {
       if (t.id !== input.track_id) return t;
       const filtered =
-        input.hot_cue >= 1 ? t.cues.filter((c) => c.hot_cue !== input.hot_cue) : [...t.cues];
+        input.hot_cue >= 1
+          ? t.cues.filter((c) => c.hot_cue !== input.hot_cue)
+          : input.is_active_loop
+            ? t.cues.filter((c) => !c.is_active_loop)
+            : [...t.cues];
       filtered.push({
         id: Date.now(),
         hot_cue: input.hot_cue,
         is_loop: input.loop_end_ms !== null,
-        is_active_loop: false,
+        is_active_loop: Boolean(input.is_active_loop && input.loop_end_ms !== null),
         time_ms: input.time_ms,
         loop_end_ms: input.loop_end_ms,
         comment: input.comment,
@@ -661,6 +733,172 @@ export const FerriteApi = {
       return { ...t, cues: filtered };
     });
     return browserTracks.find((t) => t.id === input.track_id)!;
+  },
+
+  async setTrackTags(trackId: number, tags: string[]): Promise<Track> {
+    if (isTauriRuntime()) {
+      return invoke<Track>("set_track_tags_cmd", { trackId, tags });
+    }
+    const clean: string[] = [];
+    for (const raw of tags) {
+      const trimmed = raw.trim();
+      if (trimmed && !clean.some((e) => e.toLowerCase() === trimmed.toLowerCase())) {
+        clean.push(trimmed);
+      }
+    }
+    browserTracks = browserTracks.map((t) => (t.id === trackId ? { ...t, tags: clean } : t));
+    return browserTracks.find((t) => t.id === trackId)!;
+  },
+
+  async toggleTrackMatch(
+    trackAId: number,
+    trackBId: number,
+    note?: string
+  ): Promise<TrackMatch[]> {
+    if (isTauriRuntime()) {
+      return invoke<TrackMatch[]>("toggle_track_match_cmd", {
+        trackAId,
+        trackBId,
+        note: note ?? null,
+      });
+    }
+    if (trackAId === trackBId) return browserTrackMatches;
+    const lo = Math.min(trackAId, trackBId);
+    const hi = Math.max(trackAId, trackBId);
+    const exists = browserTrackMatches.some((m) => m.track_a_id === lo && m.track_b_id === hi);
+    if (exists) {
+      browserTrackMatches = browserTrackMatches.filter(
+        (m) => !(m.track_a_id === lo && m.track_b_id === hi)
+      );
+    } else {
+      browserTrackMatches = [
+        ...browserTrackMatches,
+        { track_a_id: lo, track_b_id: hi, note: (note ?? "").trim() },
+      ];
+    }
+    return browserTrackMatches;
+  },
+
+  async createSmartCrate(
+    name: string,
+    parentId: number,
+    rule: SmartPlaylistRule
+  ): Promise<PlaylistNode[]> {
+    if (isTauriRuntime()) {
+      return invoke<PlaylistNode[]>("create_smart_crate_cmd", { name, parentId, rule });
+    }
+    browserPlaylists = [
+      ...browserPlaylists,
+      {
+        id: Date.now() % 100000,
+        parent_id: parentId,
+        name,
+        is_folder: false,
+        sort_order: browserPlaylists.length + 1,
+        track_ids: [],
+        smart_rule: rule,
+      },
+    ];
+    return evaluateBrowserSmartPlaylists();
+  },
+
+  async sortPlaylistByKeyBpm(playlistId: number): Promise<PlaylistNode[]> {
+    if (isTauriRuntime()) {
+      return invoke<PlaylistNode[]>("sort_playlist_key_bpm_cmd", { playlistId });
+    }
+    browserPlaylists = browserPlaylists.map((pl) => {
+      if (pl.id !== playlistId || pl.is_folder || pl.smart_rule) return pl;
+      const sortedIds = [...pl.track_ids].sort((idA, idB) => {
+        const a = browserTracks.find((t) => t.id === idA);
+        const b = browserTracks.find((t) => t.id === idB);
+        if (!a || !b) return 0;
+        const slot = (t: Track) => {
+          if (!t.key) return 999;
+          const num = ((t.key.id - 1) % 12) + 1;
+          const maj = t.key.id > 12 ? 1 : 0;
+          return num * 2 + maj;
+        };
+        return slot(a) - slot(b) || a.bpm - b.bpm;
+      });
+      return { ...pl, track_ids: sortedIds };
+    });
+    return evaluateBrowserSmartPlaylists();
+  },
+
+  async autoPhraseCues(trackId: number, includeActiveEndLoop = true): Promise<Track> {
+    if (isTauriRuntime()) {
+      return invoke<Track>("auto_phrase_cues_cmd", { trackId, includeActiveEndLoop });
+    }
+    browserTracks = browserTracks.map((tr) => {
+      if (tr.id !== trackId) return tr;
+      const beatMs = 60000 / Math.max(60, tr.bpm);
+      const barMs = beatMs * 4;
+      const totalMs = Math.max(4000, tr.duration_secs * 1000);
+      const phraseMs = (tr.duration_secs < 90 ? 4 : 32) * barMs;
+      const labels = ["INTRO", "PHRASE 2", "BUILD / BREAK", "MAIN DROP", "MIX OUT"];
+      const keptHotCues = tr.cues.filter((c) => c.hot_cue >= 1);
+      const memCues: CuePoint[] = labels
+        .map((label, idx) => ({
+          id: Date.now() + idx,
+          hot_cue: 0,
+          is_loop: false,
+          is_active_loop: false,
+          time_ms: Math.round(tr.first_beat_ms + idx * phraseMs),
+          loop_end_ms: null,
+          comment: label,
+          color: (idx === labels.length - 1 ? "Orange" : "Aqua") as TrackColorName,
+          loop_numerator: 0,
+          loop_denominator: 0,
+        }))
+        .filter((c) => c.time_ms + barMs * 2 < totalMs);
+
+      if (includeActiveEndLoop && totalMs > tr.first_beat_ms + beatMs * 16) {
+        const totalBeats = Math.floor((totalMs - tr.first_beat_ms) / beatMs);
+        const loopIn = Math.round(tr.first_beat_ms + Math.max(4, totalBeats - 16) * beatMs);
+        memCues.push({
+          id: Date.now() + 99,
+          hot_cue: 0,
+          is_loop: true,
+          is_active_loop: true,
+          time_ms: loopIn,
+          loop_end_ms: Math.round(loopIn + beatMs * 4),
+          comment: "SAFE END LOOP",
+          color: "Red",
+          loop_numerator: 4,
+          loop_denominator: 1,
+        });
+      }
+      return { ...tr, cues: [...memCues, ...keptHotCues] };
+    });
+    return browserTracks.find((t) => t.id === trackId)!;
+  },
+
+  async maintainLibrary(pickFolder = false): Promise<LibraryMaintenanceReport> {
+    if (isTauriRuntime()) {
+      return invoke<LibraryMaintenanceReport>("maintain_library_cmd", {
+        searchFolder: null,
+        pickFolder,
+      });
+    }
+    const seen = new Set<string>();
+    let duplicates = 0;
+    const deduped: Track[] = [];
+    for (const tr of browserTracks) {
+      const key = tr.content_hash || `${tr.artist.toLowerCase()}::${tr.title.toLowerCase()}`;
+      if (seen.has(key)) {
+        duplicates++;
+      } else {
+        seen.add(key);
+        deduped.push(tr);
+      }
+    }
+    browserTracks = deduped;
+    return {
+      missing_before: 0,
+      relocated_tracks: 0,
+      duplicates_merged: duplicates,
+      missing_remaining: 0,
+    };
   },
 
   async deleteCuePoint(trackId: number, cueId: number): Promise<Track> {
@@ -688,7 +926,7 @@ export const FerriteApi = {
         track_ids: [],
       },
     ];
-    return browserPlaylists;
+    return evaluateBrowserSmartPlaylists();
   },
 
   async addTrackToCrate(playlistId: number, trackId: number): Promise<PlaylistNode[]> {
@@ -696,11 +934,424 @@ export const FerriteApi = {
       return invoke<PlaylistNode[]>("add_track_to_crate_cmd", { playlistId, trackId });
     }
     browserPlaylists = browserPlaylists.map((p) =>
-      p.id === playlistId && !p.track_ids.includes(trackId)
+      p.id === playlistId && !p.smart_rule && !p.track_ids.includes(trackId)
         ? { ...p, track_ids: [...p.track_ids, trackId] }
         : p
     );
-    return browserPlaylists;
+    return evaluateBrowserSmartPlaylists();
+  },
+
+  async removeTrackFromCrate(playlistId: number, trackId: number): Promise<PlaylistNode[]> {
+    if (isTauriRuntime()) {
+      return invoke<PlaylistNode[]>("remove_track_from_crate_cmd", { playlistId, trackId });
+    }
+    browserPlaylists = browserPlaylists.map((p) =>
+      p.id === playlistId && !p.smart_rule
+        ? { ...p, track_ids: p.track_ids.filter((id) => id !== trackId) }
+        : p
+    );
+    return evaluateBrowserSmartPlaylists();
+  },
+
+  async importBrowserAudioFile(
+    file: File,
+    targetPlaylistId: number | null = null
+  ): Promise<Track> {
+    const rawStem = file.name.replace(/\.[^.]+$/, "").trim() || file.name;
+    const dashSplit = rawStem.split(/\s+-\s+/);
+    const parsedArtist = dashSplit.length >= 2 ? dashSplit[0].trim() : "Local import";
+    const cleanTitle =
+      dashSplit.length >= 2
+        ? dashSplit.slice(1).join(" - ").trim()
+        : rawStem.replace(/[_]+/g, " ").trim();
+
+    const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+    const format: Track["format"] =
+      ext === "wav"
+        ? "Wav"
+        : ext === "flac"
+          ? "Flac"
+          : ext === "aiff" || ext === "aif"
+            ? "Aiff"
+            : ext === "m4a"
+              ? "M4a"
+              : "Mp3";
+    const nextId = Math.max(0, ...browserTracks.map((t) => t.id)) + 1;
+    const objectUrl = URL.createObjectURL(file);
+    browserBlobUrls.set(nextId, objectUrl);
+
+    // Real client-side Web Audio PCM DSP analysis (BPM, Key, and 3-Band Spectral Waveform)
+    let durationSecs = 312;
+    let sampleRate = 44100;
+    let detectedBpm = 132.0;
+    let firstBeatMs = 0;
+    let detectedKeyId = 8; // 8A Am fallback
+    let waveform: WaveformAnalysis | null = null;
+
+    try {
+      const ab = await file.arrayBuffer();
+      const ctx = new AudioContext();
+      const audioBuf = await ctx.decodeAudioData(ab);
+      void ctx.close();
+
+      durationSecs = Math.max(1, Math.round(audioBuf.duration));
+      sampleRate = audioBuf.sampleRate;
+      const ch0 = audioBuf.getChannelData(0);
+      const ch1 = audioBuf.numberOfChannels > 1 ? audioBuf.getChannelData(1) : ch0;
+      const totalSamples = ch0.length;
+
+      // 1. Real 3-Band Time-Domain Filter Bank Waveform (~3600 scroll frames + 240 preview cols)
+      const targetFrames = Math.max(1200, Math.min(4800, durationSecs * 16));
+      const hop = Math.max(1, Math.floor(totalSamples / targetFrames));
+      const scroll: [number, number, number][] = new Array(targetFrames);
+      let lp = 0;
+      let bp = 0;
+      let maxLow = 0.001;
+      let maxMid = 0.001;
+      let maxHigh = 0.001;
+      const rawTriplets = new Float32Array(targetFrames * 3);
+
+      for (let f = 0; f < targetFrames; f++) {
+        const start = f * hop;
+        const end = Math.min(totalSamples, start + hop);
+        const step = Math.max(1, Math.floor((end - start) / 64));
+        let lAcc = 0;
+        let mAcc = 0;
+        let hAcc = 0;
+        let count = 0;
+        for (let i = start; i < end; i += step) {
+          const s = (ch0[i] + ch1[i]) * 0.5;
+          lp += 0.035 * (s - lp);
+          bp += 0.22 * (s - lp - bp);
+          const hp = s - lp - bp;
+          lAcc += Math.abs(lp);
+          mAcc += Math.abs(bp);
+          hAcc += Math.abs(hp);
+          count++;
+        }
+        const inv = 1 / Math.max(1, count);
+        const lv = lAcc * inv;
+        const mv = mAcc * inv;
+        const hv = hAcc * inv;
+        if (lv > maxLow) maxLow = lv;
+        if (mv > maxMid) maxMid = mv;
+        if (hv > maxHigh) maxHigh = hv;
+        rawTriplets[f * 3] = lv;
+        rawTriplets[f * 3 + 1] = mv;
+        rawTriplets[f * 3 + 2] = hv;
+      }
+
+      for (let f = 0; f < targetFrames; f++) {
+        scroll[f] = [
+          Math.min(255, Math.round(Math.pow(rawTriplets[f * 3] / maxLow, 0.85) * 255)),
+          Math.min(255, Math.round(Math.pow(rawTriplets[f * 3 + 1] / maxMid, 0.85) * 245)),
+          Math.min(255, Math.round(Math.pow(rawTriplets[f * 3 + 2] / maxHigh, 0.85) * 240)),
+        ];
+      }
+
+      const previewCols = 240;
+      const preview: [number, number, number][] = new Array(previewCols);
+      for (let c = 0; c < previewCols; c++) {
+        const s0 = Math.floor((c * targetFrames) / previewCols);
+        const s1 = Math.max(s0 + 1, Math.floor(((c + 1) * targetFrames) / previewCols));
+        let lP = 0;
+        let mS = 0;
+        let hS = 0;
+        for (let k = s0; k < s1; k++) {
+          if (scroll[k][0] > lP) lP = scroll[k][0];
+          mS += scroll[k][1];
+          hS += scroll[k][2];
+        }
+        preview[c] = [lP, Math.round(mS / (s1 - s0)), Math.round(hS / (s1 - s0))];
+      }
+      waveform = { preview_3band: preview, scroll_3band: scroll };
+
+      // 2. Low-Band Onset Autocorrelation BPM & Downbeat Detector (80..170 BPM)
+      const envHz = targetFrames / Math.max(1, audioBuf.duration);
+      const onset = new Float32Array(targetFrames);
+      for (let f = 1; f < targetFrames; f++) {
+        onset[f] = Math.max(0, rawTriplets[f * 3] - rawTriplets[(f - 1) * 3]);
+      }
+      let bestScore = -1;
+      let bestBpm = 128;
+      for (let cand = 84; cand <= 168; cand += 0.5) {
+        const lag = (60 / cand) * envHz;
+        let corr = 0;
+        const limit = Math.min(targetFrames, Math.floor(envHz * 45));
+        for (let f = 0; f + lag * 2 < limit; f++) {
+          const i1 = Math.round(f + lag);
+          const i2 = Math.round(f + lag * 2);
+          corr += onset[f] * (onset[i1] + 0.5 * onset[i2]);
+        }
+        if (corr > bestScore) {
+          bestScore = corr;
+          bestBpm = cand;
+        }
+      }
+      detectedBpm = Number(bestBpm.toFixed(1));
+      let peakOnset = 0;
+      let peakFrame = 0;
+      const scanFirstFrames = Math.min(targetFrames, Math.ceil(envHz * 4));
+      for (let f = 0; f < scanFirstFrames; f++) {
+        if (onset[f] > peakOnset) {
+          peakOnset = onset[f];
+          peakFrame = f;
+        }
+      }
+      firstBeatMs = Math.round((peakFrame / envHz) * 1000);
+
+      // 3. 12-Pitch-Class Goertzel Chromagram -> Krumhansl-Schmuckler Camelot Key (1A..12B)
+      const chroma = new Float64Array(12);
+      const sliceStart = Math.floor(totalSamples * 0.2);
+      const winLen = Math.min(8192, totalSamples - sliceStart);
+      if (winLen > 1024) {
+        for (let oct = 2; oct <= 5; oct++) {
+          for (let pc = 0; pc < 12; pc++) {
+            const midi = (oct + 1) * 12 + pc;
+            const freq = 440 * Math.pow(2, (midi - 69) / 12);
+            const k = Math.round((winLen * freq) / sampleRate);
+            const w = (2 * Math.PI * k) / winLen;
+            const coeff = 2 * Math.cos(w);
+            let s1 = 0;
+            let s2 = 0;
+            for (let n = 0; n < winLen; n += 2) {
+              const sample = ch0[sliceStart + n];
+              const s0 = sample + coeff * s1 - s2;
+              s2 = s1;
+              s1 = s0;
+            }
+            chroma[pc] += s1 * s1 + s2 * s2 - coeff * s1 * s2;
+          }
+        }
+        const majorProfile = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+        const minorProfile = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+        // Pitch class 0=C .. 11=B -> Camelot IDs (1..12 = 1A..12A minor, 13..24 = 1B..12B major)
+        const minorToCamelot = [5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10];
+        const majorToCamelot = [20, 15, 22, 17, 24, 19, 14, 21, 16, 23, 18, 13];
+        let bestKeyCorr = -Infinity;
+        for (let root = 0; root < 12; root++) {
+          let majSum = 0;
+          let minSum = 0;
+          for (let i = 0; i < 12; i++) {
+            const c = chroma[(root + i) % 12];
+            majSum += c * majorProfile[i];
+            minSum += c * minorProfile[i];
+          }
+          if (minSum > bestKeyCorr) {
+            bestKeyCorr = minSum;
+            detectedKeyId = minorToCamelot[root];
+          }
+          if (majSum > bestKeyCorr) {
+            bestKeyCorr = majSum;
+            detectedKeyId = majorToCamelot[root];
+          }
+        }
+      }
+    } catch {
+      waveform = makeMasteredWaveform(nextId, detectedBpm, durationSecs);
+    }
+
+    const created: Track = {
+      id: nextId,
+      title: cleanTitle,
+      artist: parsedArtist,
+      album: "",
+      remixer: "",
+      label: "",
+      composer: "",
+      genre: "Electronic",
+      comment: "",
+      mix_name: "",
+      source_path: file.name,
+      file_name: file.name,
+      file_size: file.size,
+      format,
+      bpm: detectedBpm,
+      first_beat_ms: firstBeatMs,
+      key: { id: detectedKeyId },
+      duration_secs: durationSecs,
+      sample_rate: sampleRate,
+      bit_depth: 16,
+      bitrate_kbps: Math.max(128, Math.round((file.size * 8) / (durationSecs * 1000))),
+      rating: 0,
+      color: "Aqua",
+      track_number: nextId,
+      disc_number: 1,
+      year: 2026,
+      play_count: 0,
+      autoload_hotcues: true,
+      date_added: new Date().toISOString().slice(0, 10),
+      lufs: -8.0,
+      content_hash: `local_${nextId}`,
+      cues: [
+        {
+          id: nextId * 100 + 1,
+          hot_cue: 1,
+          is_loop: false,
+          is_active_loop: false,
+          time_ms: firstBeatMs,
+          loop_end_ms: null,
+          comment: "Beat 1",
+          color: "Green",
+          loop_numerator: 0,
+          loop_denominator: 0,
+        },
+      ],
+      beat_grid: [],
+      waveform: waveform ?? makeMasteredWaveform(nextId, detectedBpm, durationSecs),
+      tags: [],
+    };
+    browserTracks = [created, ...browserTracks];
+    if (targetPlaylistId !== null) {
+      browserPlaylists = browserPlaylists.map((p) =>
+        p.id === targetPlaylistId && !p.track_ids.includes(nextId)
+          ? { ...p, track_ids: [...p.track_ids, nextId] }
+          : p
+      );
+    }
+    return created;
+  },
+
+  async importPathsBatch(
+    paths: string[],
+    targetPlaylistId: number | null = null
+  ): Promise<[number, number]> {
+    if (isTauriRuntime()) {
+      return invoke<[number, number]>("import_paths_batch_cmd", {
+        paths,
+        targetPlaylistId,
+      });
+    }
+    return [0, 0];
+  },
+
+  async pickAndImportAudio(targetPlaylistId: number | null = null): Promise<[number, number]> {
+    if (isTauriRuntime()) {
+      return invoke<[number, number]>("pick_and_import_audio_cmd", { targetPlaylistId });
+    }
+    return [0, 0];
+  },
+
+  async reanalyzeTrack(trackId: number, fluidBeatgrid = false): Promise<Track> {
+    if (isTauriRuntime()) {
+      return invoke<Track>("reanalyze_track_cmd", { trackId, fluidBeatgrid });
+    }
+    await new Promise((r) => setTimeout(r, 180));
+    browserTracks = browserTracks.map((tr) => {
+      if (tr.id !== trackId) return tr;
+      if (!fluidBeatgrid) return { ...tr, beat_grid: [] };
+      const beatMs = 60000 / Math.max(60, tr.bpm);
+      const count = Math.min(512, Math.floor((tr.duration_secs * 1000) / beatMs));
+      let curMs = tr.first_beat_ms;
+      const grid = Array.from({ length: count }, (_, idx) => {
+        // Subtle organic live-drummer micro-groove around base BPM
+        const drift = Math.sin(idx / 8) * 0.45;
+        const localBpm = tr.bpm + drift;
+        const entry = {
+          beat_number: (idx % 4) + 1,
+          bpm_x100: Math.round(localBpm * 100),
+          time_ms: Math.round(curMs),
+        };
+        curMs += 60000 / localBpm;
+        return entry;
+      });
+      return { ...tr, beat_grid: grid };
+    });
+    return browserTracks.find((t) => t.id === trackId) ?? browserTracks[0];
+  },
+
+  async importCdjUsb(usbPath: string): Promise<[number, number]> {
+    if (isTauriRuntime()) {
+      return invoke<[number, number]>("import_cdj_usb_cmd", { usbPath });
+    }
+    await new Promise((r) => setTimeout(r, 260));
+    const folderName = `USB · ${usbPath.split("/").pop() || "CLUB_USB"}`;
+    if (!browserPlaylists.some((p) => p.is_folder && p.name === folderName)) {
+      const fid = 950;
+      browserPlaylists = [
+        ...browserPlaylists,
+        {
+          id: fid,
+          parent_id: 0,
+          name: folderName,
+          is_folder: true,
+          sort_order: browserPlaylists.length + 1,
+          track_ids: [],
+        },
+        {
+          id: 951,
+          parent_id: fid,
+          name: "Recovered Club Set",
+          is_folder: false,
+          sort_order: 1,
+          track_ids: [1, 2, 5],
+        },
+      ];
+      return [3, 1];
+    }
+    return [browserTracks.length, 1];
+  },
+
+  async exportPortableBackup(): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke<string>("export_portable_backup_cmd", { targetPath: null });
+    }
+    const snapshot = {
+      device_name: "FERRITE-PORTABLE-BACKUP",
+      export_date: new Date().toISOString().slice(0, 10),
+      tracks: browserTracks.map((t) => ({ ...t, waveform: null })),
+      playlists: evaluateBrowserSmartPlaylists(),
+      track_matches: browserTrackMatches,
+    };
+    const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "ferrite-library-backup.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return "~/Downloads/ferrite-library-backup.json";
+  },
+
+  async syncAppleMusic(): Promise<[number, number]> {
+    if (isTauriRuntime()) {
+      return invoke<[number, number]>("sync_apple_music_cmd");
+    }
+    await new Promise((r) => setTimeout(r, 320));
+    const existingFolder = browserPlaylists.find(
+      (p) => p.is_folder && p.name.toLowerCase() === "apple music"
+    );
+    const folderId = existingFolder ? existingFolder.id : 900;
+    if (!existingFolder) {
+      browserPlaylists = [
+        ...browserPlaylists,
+        {
+          id: folderId,
+          parent_id: 0,
+          name: "Apple Music",
+          is_folder: true,
+          sort_order: browserPlaylists.length + 1,
+          track_ids: [],
+        },
+        {
+          id: 901,
+          parent_id: folderId,
+          name: "Club Favorites",
+          is_folder: false,
+          sort_order: browserPlaylists.length + 2,
+          track_ids: [1, 4, 5],
+        },
+      ];
+      return [3, 1];
+    }
+    return [3, 1];
+  },
+
+  async exportRekordboxXml(targetPath: string | null = null): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke<string>("export_rekordbox_xml_cmd", { targetPath });
+    }
+    return "~/Desktop/ferrite-rekordbox.xml";
   },
 
   async importAudioPath(path: string): Promise<Track> {

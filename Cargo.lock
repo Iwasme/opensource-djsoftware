@@ -1086,7 +1086,9 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "chrono",
+ "ferrite-anlz",
  "ferrite-dsp",
+ "ferrite-pdb",
  "ferrite-types",
  "quick-xml 0.37.5",
  "rusqlite",
