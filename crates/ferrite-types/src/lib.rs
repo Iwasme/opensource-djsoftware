@@ -482,6 +482,83 @@ pub struct PlaylistNode {
     pub smart_rule: Option<SmartPlaylistRule>,
 }
 
+/// User-customizable tag group for CDJ `My Tag` organization (managed in Studio Settings).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TagCategory {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+/// Persisted user preferences & custom DJ tag taxonomy.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StudioSettings {
+    pub tag_categories: Vec<TagCategory>,
+    /// `"both"` (`8A Am`), `"camelot"` (`8A`), or `"musical"` (`Am`)
+    pub key_display: String,
+    /// `"electronic"` or `"fluid"`
+    pub default_grid_mode: String,
+    /// `"beat1"`, `"phrases"`, or `"none"`
+    pub auto_cue_on_import: String,
+    pub quantize_snap_default: bool,
+    pub preview_headroom_match: bool,
+    pub default_usb_name: String,
+    pub usb_convert_for_older_cdjs: bool,
+    pub usb_match_loudness: bool,
+    pub usb_include_onelibrary: bool,
+    pub live_now_playing_feed: bool,
+}
+
+impl Default for StudioSettings {
+    fn default() -> Self {
+        Self {
+            tag_categories: vec![
+                TagCategory {
+                    id: "set-time".to_string(),
+                    name: "Set time".to_string(),
+                    tags: vec![
+                        "Warmup".to_string(),
+                        "Peak".to_string(),
+                        "Closing".to_string(),
+                        "Afterhours".to_string(),
+                    ],
+                },
+                TagCategory {
+                    id: "vibe".to_string(),
+                    name: "Vibe".to_string(),
+                    tags: vec![
+                        "Hypnotic".to_string(),
+                        "Groovy".to_string(),
+                        "Driving".to_string(),
+                        "Deep".to_string(),
+                    ],
+                },
+                TagCategory {
+                    id: "elements".to_string(),
+                    name: "Elements".to_string(),
+                    tags: vec![
+                        "Vocal".to_string(),
+                        "Acid".to_string(),
+                        "Percussive".to_string(),
+                        "Sub-Heavy".to_string(),
+                    ],
+                },
+            ],
+            key_display: "both".to_string(),
+            default_grid_mode: "electronic".to_string(),
+            auto_cue_on_import: "beat1".to_string(),
+            quantize_snap_default: true,
+            preview_headroom_match: true,
+            default_usb_name: "CLUB_USB".to_string(),
+            usb_convert_for_older_cdjs: true,
+            usb_match_loudness: true,
+            usb_include_onelibrary: true,
+            live_now_playing_feed: true,
+        }
+    }
+}
+
 /// Complete snapshot of a DJ library ready for dual-format USB compilation.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ExportSnapshot {

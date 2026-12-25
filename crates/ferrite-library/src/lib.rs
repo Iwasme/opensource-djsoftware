@@ -13,7 +13,7 @@ use ferrite_dsp::{
 use ferrite_pdb::parse_and_verify_pdb;
 use ferrite_types::{
     BeatGridEntry, CdjaudioFormat, CuePoint, ExportSnapshot, MusicalKey, PlaylistNode,
-    SmartPlaylistRule, Track, TrackColor, TrackMatch, WaveformAnalysis,
+    SmartPlaylistRule, StudioSettings, Track, TrackColor, TrackMatch, WaveformAnalysis,
 };
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -164,6 +164,11 @@ CREATE TABLE IF NOT EXISTS track_matches (
     PRIMARY KEY (track_a_id, track_b_id)
 );
 
+CREATE TABLE IF NOT EXISTS studio_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    settings_json TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_cues_track ON cues(track_id);
 CREATE INDEX IF NOT EXISTS idx_pl_tracks_order ON playlist_tracks(playlist_id, position);
 ";
@@ -187,6 +192,101 @@ impl FerriteLibrary {
     #[must_use]
     pub fn data_dir(&self) -> &Path {
         &self.db_dir
+    }
+
+    pub fn get_settings(&self) -> Result<StudioSettings> {
+        let raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT settings_json FROM studio_settings WHERE id = 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(json_str) = raw {
+            if let Ok(parsed) = serde_json::from_str::<StudioSettings>(&json_str) {
+                return Ok(parsed);
+            }
+        }
+        let defaults = StudioSettings::default();
+        let json_str = serde_json::to_string(&defaults)?;
+        let _ = self.conn.execute(
+            "INSERT OR REPLACE INTO studio_settings (id, settings_json) VALUES (1, ?1)",
+            params![json_str],
+        );
+        Ok(defaults)
+    }
+
+    pub fn save_settings(&self, settings: &StudioSettings) -> Result<StudioSettings> {
+        let json_str = serde_json::to_string(settings)?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO studio_settings (id, settings_json) VALUES (1, ?1)",
+            params![json_str],
+        )?;
+        Ok(settings.clone())
+    }
+
+    /// Renames or deletes (`new_name == None`) a tag across all songs and StudioSettings categories.
+    pub fn rename_or_delete_tag_globally(
+        &self,
+        old_name: &str,
+        new_name: Option<&str>,
+    ) -> Result<StudioSettings> {
+        let target_old = old_name.trim();
+        let clean_new = new_name.map(str::trim).filter(|s| !s.is_empty());
+
+        // 1. Update StudioSettings tag_categories
+        let mut settings = self.get_settings()?;
+        for cat in &mut settings.tag_categories {
+            let mut updated_tags: Vec<String> = Vec::new();
+            for tg in &cat.tags {
+                if tg.eq_ignore_ascii_case(target_old) {
+                    if let Some(nn) = clean_new {
+                        if !updated_tags.iter().any(|e| e.eq_ignore_ascii_case(nn)) {
+                            updated_tags.push(nn.to_string());
+                        }
+                    }
+                } else if !updated_tags.iter().any(|e| e.eq_ignore_ascii_case(tg)) {
+                    updated_tags.push(tg.clone());
+                }
+            }
+            cat.tags = updated_tags;
+        }
+        self.save_settings(&settings)?;
+
+        // 2. Update every track that carries `old_name`
+        let tracks = self.query_tracks(&TrackQuery::default(), false)?;
+        for tr in tracks {
+            if tr.tags.iter().any(|t| t.eq_ignore_ascii_case(target_old)) {
+                let mut next_tags: Vec<String> = Vec::new();
+                for t in &tr.tags {
+                    if t.eq_ignore_ascii_case(target_old) {
+                        if let Some(nn) = clean_new {
+                            if !next_tags.iter().any(|e| e.eq_ignore_ascii_case(nn)) {
+                                next_tags.push(nn.to_string());
+                            }
+                        }
+                    } else if !next_tags.iter().any(|e| e.eq_ignore_ascii_case(t)) {
+                        next_tags.push(t.clone());
+                    }
+                }
+                let _ = self.set_track_tags(tr.id, next_tags);
+            }
+        }
+
+        Ok(settings)
+    }
+
+    pub fn delete_tracks_batch(&self, track_ids: &[u32]) -> Result<()> {
+        for &tid in track_ids {
+            self.conn
+                .execute("DELETE FROM tracks WHERE id = ?1", params![tid])?;
+            let _ = self.conn.execute(
+                "DELETE FROM tracks_fts WHERE rowid = ?1",
+                params![i64::from(tid)],
+            );
+        }
+        Ok(())
     }
 
     pub fn stats(&self) -> Result<LibraryStats> {
@@ -2891,5 +2991,71 @@ mod tests {
         // 6. Fluid / Dynamic beatgrid analysis for vinyl / live drums
         let fluid = lib.reanalyze_track_with_mode(t1.id, true).unwrap();
         assert!(!fluid.beat_grid.is_empty());
+    }
+
+    #[test]
+    fn test_studio_settings_global_tag_rename_and_batch_delete() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("ferrite.sqlite");
+        let mut lib = FerriteLibrary::open(&db_path).unwrap();
+
+        let audio_dir = tmp.path().join("tracks");
+        fs::create_dir_all(&audio_dir).unwrap();
+        let wav_a = audio_dir.join("track_a.wav");
+        let wav_b = audio_dir.join("track_b.wav");
+        synthesize_club_demo_wav(&wav_a, 134.0, 55.0, 4).unwrap();
+        synthesize_club_demo_wav(&wav_b, 138.0, 65.41, 4).unwrap();
+
+        let t1 = lib.import_audio_file(&wav_a).unwrap();
+        let t2 = lib.import_audio_file(&wav_b).unwrap();
+
+        // Default settings come pre-populated with customizable categories
+        let mut settings = lib.get_settings().unwrap();
+        assert!(!settings.tag_categories.is_empty());
+        settings.key_display = "camelot".into();
+        settings.tag_categories.push(ferrite_types::TagCategory {
+            id: "venue".into(),
+            name: "Venue".into(),
+            tags: vec!["Warehouse".into(), "Open air".into()],
+        });
+        let saved = lib.save_settings(&settings).unwrap();
+        assert_eq!(saved.key_display, "camelot");
+        assert!(saved.tag_categories.iter().any(|c| c.id == "venue"));
+
+        // Tag both tracks with "Warehouse", then globally rename "Warehouse" -> "Basement"
+        lib.set_track_tags(t1.id, vec!["Warehouse".into(), "Hypnotic".into()])
+            .unwrap();
+        lib.set_track_tags(t2.id, vec!["Warehouse".into()])
+            .unwrap();
+
+        let after_rename = lib
+            .rename_or_delete_tag_globally("Warehouse", Some("Basement"))
+            .unwrap();
+        let venue_cat = after_rename
+            .tag_categories
+            .iter()
+            .find(|c| c.id == "venue")
+            .unwrap();
+        assert_eq!(venue_cat.tags, vec!["Basement", "Open air"]);
+        assert_eq!(
+            lib.get_track(t1.id, false).unwrap().tags,
+            vec!["Basement", "Hypnotic"]
+        );
+        assert_eq!(lib.get_track(t2.id, false).unwrap().tags, vec!["Basement"]);
+
+        // Globally delete "Basement" -> removed from settings AND from every track
+        let after_delete = lib.rename_or_delete_tag_globally("Basement", None).unwrap();
+        let venue_cat = after_delete
+            .tag_categories
+            .iter()
+            .find(|c| c.id == "venue")
+            .unwrap();
+        assert_eq!(venue_cat.tags, vec!["Open air"]);
+        assert_eq!(lib.get_track(t1.id, false).unwrap().tags, vec!["Hypnotic"]);
+        assert!(lib.get_track(t2.id, false).unwrap().tags.is_empty());
+
+        // Batch delete tracks
+        lib.delete_tracks_batch(&[t1.id, t2.id]).unwrap();
+        assert_eq!(lib.stats().unwrap().total_tracks, 0);
     }
 }

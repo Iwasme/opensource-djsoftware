@@ -121,8 +121,61 @@ export interface LibraryStats {
   total_duration_secs: number;
 }
 
+export type KeyDisplayMode = "both" | "camelot" | "musical";
+
+export interface TagCategory {
+  id: string;
+  name: string;
+  tags: string[];
+}
+
+export interface StudioSettings {
+  tag_categories: TagCategory[];
+  key_display: KeyDisplayMode;
+  default_grid_mode: "electronic" | "fluid";
+  auto_cue_on_import: "beat1" | "phrases" | "none";
+  quantize_snap_default: boolean;
+  preview_headroom_match: boolean;
+  default_usb_name: string;
+  usb_convert_for_older_cdjs: boolean;
+  usb_match_loudness: boolean;
+  usb_include_onelibrary: boolean;
+  live_now_playing_feed: boolean;
+}
+
+export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
+  tag_categories: [
+    {
+      id: "set-time",
+      name: "Set time",
+      tags: ["Warmup", "Peak", "Closing", "Afterhours"],
+    },
+    {
+      id: "vibe",
+      name: "Vibe",
+      tags: ["Hypnotic", "Groovy", "Driving", "Deep"],
+    },
+    {
+      id: "elements",
+      name: "Elements",
+      tags: ["Vocal", "Acid", "Percussive", "Sub-Heavy"],
+    },
+  ],
+  key_display: "both",
+  default_grid_mode: "electronic",
+  auto_cue_on_import: "beat1",
+  quantize_snap_default: true,
+  preview_headroom_match: true,
+  default_usb_name: "CLUB_USB",
+  usb_convert_for_older_cdjs: true,
+  usb_match_loudness: true,
+  usb_include_onelibrary: true,
+  live_now_playing_feed: true,
+};
+
 export interface BootstrapPayload {
   stats: LibraryStats;
+  settings: StudioSettings;
   tracks: Track[];
   playlists: PlaylistNode[];
   track_matches: TrackMatch[];

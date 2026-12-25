@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
+  DEFAULT_STUDIO_SETTINGS,
   isHarmonicCamelotMatch,
   CAMELOT_MAP,
   type BootstrapPayload,
@@ -7,6 +8,7 @@ import {
   type LibraryMaintenanceReport,
   type PlaylistNode,
   type SmartPlaylistRule,
+  type StudioSettings,
   type Track,
   type TrackColorName,
   type TrackMatch,
@@ -588,6 +590,42 @@ let browserTrackMatches: TrackMatch[] = [
   { track_a_id: 4, track_b_id: 6, note: "Morning groove blend" },
 ];
 
+const SETTINGS_STORAGE_KEY = "ferrite.studio.settings.v1";
+
+function loadBrowserSettings(): StudioSettings {
+  if (typeof window === "undefined") return DEFAULT_STUDIO_SETTINGS;
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<StudioSettings>;
+      return {
+        ...DEFAULT_STUDIO_SETTINGS,
+        ...parsed,
+        tag_categories: Array.isArray(parsed.tag_categories)
+          ? parsed.tag_categories
+          : DEFAULT_STUDIO_SETTINGS.tag_categories,
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_STUDIO_SETTINGS;
+}
+
+let browserSettings: StudioSettings = loadBrowserSettings();
+
+function persistBrowserSettings(next: StudioSettings): StudioSettings {
+  browserSettings = next;
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return browserSettings;
+}
+
 function evaluateBrowserSmartPlaylists(): PlaylistNode[] {
   return browserPlaylists.map((pl) => {
     if (!pl.smart_rule) return pl;
@@ -635,6 +673,7 @@ export const FerriteApi = {
         avg_bpm: 135.1,
         total_duration_secs: browserTracks.reduce((a, t) => a + t.duration_secs, 0),
       },
+      settings: browserSettings,
       tracks: browserTracks,
       playlists: evaluatedPlaylists,
       track_matches: browserTrackMatches,
@@ -748,6 +787,70 @@ export const FerriteApi = {
     }
     browserTracks = browserTracks.map((t) => (t.id === trackId ? { ...t, tags: clean } : t));
     return browserTracks.find((t) => t.id === trackId)!;
+  },
+
+  async saveStudioSettings(settings: StudioSettings): Promise<StudioSettings> {
+    if (isTauriRuntime()) {
+      return invoke<StudioSettings>("save_studio_settings_cmd", { settings });
+    }
+    return persistBrowserSettings(settings);
+  },
+
+  async renameOrDeleteTag(oldName: string, newName: string | null): Promise<StudioSettings> {
+    if (isTauriRuntime()) {
+      return invoke<StudioSettings>("rename_or_delete_tag_cmd", { oldName, newName });
+    }
+    const targetOld = oldName.trim().toLowerCase();
+    const cleanNew = newName?.trim() || null;
+
+    const nextCategories = browserSettings.tag_categories.map((cat) => {
+      const out: string[] = [];
+      for (const tg of cat.tags) {
+        if (tg.toLowerCase() === targetOld) {
+          if (cleanNew && !out.some((e) => e.toLowerCase() === cleanNew.toLowerCase())) {
+            out.push(cleanNew);
+          }
+        } else if (!out.some((e) => e.toLowerCase() === tg.toLowerCase())) {
+          out.push(tg);
+        }
+      }
+      return { ...cat, tags: out };
+    });
+
+    browserTracks = browserTracks.map((tr) => {
+      if (!tr.tags.some((t) => t.toLowerCase() === targetOld)) return tr;
+      const nextTags: string[] = [];
+      for (const t of tr.tags) {
+        if (t.toLowerCase() === targetOld) {
+          if (cleanNew && !nextTags.some((e) => e.toLowerCase() === cleanNew.toLowerCase())) {
+            nextTags.push(cleanNew);
+          }
+        } else if (!nextTags.some((e) => e.toLowerCase() === t.toLowerCase())) {
+          nextTags.push(t);
+        }
+      }
+      return { ...tr, tags: nextTags };
+    });
+
+    return persistBrowserSettings({
+      ...browserSettings,
+      tag_categories: nextCategories,
+    });
+  },
+
+  async deleteTracksBatch(trackIds: number[]): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke<void>("delete_tracks_batch_cmd", { trackIds });
+    }
+    const removeSet = new Set(trackIds);
+    browserTracks = browserTracks.filter((t) => !removeSet.has(t.id));
+    browserPlaylists = browserPlaylists.map((p) => ({
+      ...p,
+      track_ids: p.track_ids.filter((id) => !removeSet.has(id)),
+    }));
+    browserTrackMatches = browserTrackMatches.filter(
+      (m) => !removeSet.has(m.track_a_id) && !removeSet.has(m.track_b_id)
+    );
   },
 
   async toggleTrackMatch(

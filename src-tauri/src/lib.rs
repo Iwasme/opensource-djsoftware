@@ -11,7 +11,9 @@ use ferrite_library::{
 use ferrite_sync::{
     UsbExportOptions, UsbExportReport, UsbHealthReport, export_to_usb, inspect_usb_health,
 };
-use ferrite_types::{CuePoint, PlaylistNode, SmartPlaylistRule, Track, TrackColor, TrackMatch};
+use ferrite_types::{
+    CuePoint, PlaylistNode, SmartPlaylistRule, StudioSettings, Track, TrackColor, TrackMatch,
+};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -23,6 +25,7 @@ pub struct AppState {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BootstrapPayload {
     pub stats: LibraryStats,
+    pub settings: StudioSettings,
     pub tracks: Vec<Track>,
     pub playlists: Vec<PlaylistNode>,
     pub track_matches: Vec<TrackMatch>,
@@ -50,12 +53,14 @@ fn bootstrap_studio(state: State<'_, AppState>) -> Result<BootstrapPayload, Stri
     } else {
         None
     };
+    let settings = lib.get_settings().map_err(map_err)?;
     let playlists = lib.list_playlists().map_err(map_err)?;
     let track_matches = lib.list_track_matches().map_err(map_err)?;
     let usb_volumes = detect_usb_volumes(&state.virtual_usb_dir);
 
     Ok(BootstrapPayload {
         stats,
+        settings,
         tracks,
         playlists,
         track_matches,
@@ -219,6 +224,35 @@ fn sort_playlist_key_bpm_cmd(
 ) -> Result<Vec<PlaylistNode>, String> {
     let mut lib = state.library.lock().map_err(map_err)?;
     lib.sort_playlist_by_key_bpm(playlist_id).map_err(map_err)
+}
+
+#[tauri::command]
+fn save_studio_settings_cmd(
+    state: State<'_, AppState>,
+    settings: StudioSettings,
+) -> Result<StudioSettings, String> {
+    let lib = state.library.lock().map_err(map_err)?;
+    lib.save_settings(&settings).map_err(map_err)
+}
+
+#[tauri::command]
+fn rename_or_delete_tag_cmd(
+    state: State<'_, AppState>,
+    old_name: String,
+    new_name: Option<String>,
+) -> Result<StudioSettings, String> {
+    let lib = state.library.lock().map_err(map_err)?;
+    lib.rename_or_delete_tag_globally(&old_name, new_name.as_deref())
+        .map_err(map_err)
+}
+
+#[tauri::command]
+fn delete_tracks_batch_cmd(
+    state: State<'_, AppState>,
+    track_ids: Vec<u32>,
+) -> Result<(), String> {
+    let lib = state.library.lock().map_err(map_err)?;
+    lib.delete_tracks_batch(&track_ids).map_err(map_err)
 }
 
 #[tauri::command]
@@ -707,6 +741,9 @@ pub fn run() {
             create_smart_crate_cmd,
             sort_playlist_key_bpm_cmd,
             set_track_tags_cmd,
+            save_studio_settings_cmd,
+            rename_or_delete_tag_cmd,
+            delete_tracks_batch_cmd,
             toggle_track_match_cmd,
             auto_phrase_cues_cmd,
             maintain_library_cmd,

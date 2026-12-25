@@ -48,6 +48,7 @@ export class DeckAudio implements Transport {
   private masterGain: GainNode | null = null;
   private userVolume = 1;
   private headroomGain = 1;
+  private headroomEnabled = true;
   private buffer: AudioBuffer | null = null;
   private readonly bufferCache = new Map<number, AudioBuffer>();
 
@@ -85,10 +86,23 @@ export class DeckAudio implements Transport {
   setVolume(volume0to1: number): void {
     this.userVolume = Math.max(0, Math.min(1.25, volume0to1));
     if (this.masterGain && this.ctx) {
+      const effHeadroom = this.headroomEnabled ? this.headroomGain : 1;
       this.masterGain.gain.setTargetAtTime(
-        this.userVolume * this.headroomGain,
+        this.userVolume * effHeadroom,
         this.ctx.currentTime,
         0.008
+      );
+    }
+  }
+
+  setHeadroomEnabled(enabled: boolean): void {
+    this.headroomEnabled = enabled;
+    if (this.masterGain && this.ctx) {
+      const effHeadroom = this.headroomEnabled ? this.headroomGain : 1;
+      this.masterGain.gain.setTargetAtTime(
+        this.userVolume * effHeadroom,
+        this.ctx.currentTime,
+        0.01
       );
     }
   }
@@ -101,8 +115,9 @@ export class DeckAudio implements Transport {
     const trimDb = Math.max(-4.5, Math.min(2.5, -11.5 - lufs));
     this.headroomGain = Math.pow(10, trimDb / 20);
     if (this.masterGain && this.ctx) {
+      const effHeadroom = this.headroomEnabled ? this.headroomGain : 1;
       this.masterGain.gain.setTargetAtTime(
-        this.userVolume * this.headroomGain,
+        this.userVolume * effHeadroom,
         this.ctx.currentTime,
         0.01
       );

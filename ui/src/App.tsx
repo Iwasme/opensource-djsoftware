@@ -4,6 +4,7 @@ import { motion, MotionConfig } from "motion/react";
 import { toast } from "sonner";
 import {
   ArrowUpDown,
+  Check,
   ChevronRight,
   Disc3,
   Folder,
@@ -11,6 +12,7 @@ import {
   HardDrive,
   Link2,
   ListMusic,
+  Minus,
   Moon,
   MoreHorizontal,
   Music2,
@@ -20,11 +22,13 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Settings,
   SlidersHorizontal,
   Sparkles,
   Star,
   Sun,
   Tag,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
@@ -57,11 +61,14 @@ import { cn } from "@/lib/utils";
 import { FerriteApi, isTauriRuntime } from "./api";
 import { DeckAudio, type LoopRange } from "./deckAudio";
 import { JogRing } from "./JogRing";
+import { SettingsView } from "./SettingsView";
 import {
   CAMELOT_MAP,
   COLOR_ID_MAP,
+  DEFAULT_STUDIO_SETTINGS,
   isHarmonicCamelotMatch,
   type PlaylistNode,
+  type StudioSettings,
   type Track,
   type TrackColorName,
   type TrackMatch,
@@ -82,14 +89,6 @@ const HOT_CUE_COLORS: TrackColorName[] = [
   "Yellow",
 ];
 const HOT_CUE_PADS = [1, 2, 3, 4, 5, 6, 7, 8];
-
-/** Structured CDJ `My Tag` banks — plain-English categories DJs actually filter by in the booth. */
-const MY_TAG_GROUPS: { group: string; tags: string[] }[] = [
-  { group: "Moment", tags: ["Warmup", "Peak", "Closing", "Sunrise"] },
-  { group: "Feel", tags: ["Hypnotic", "Groovy", "Driving", "Deep"] },
-  { group: "Elements", tags: ["Vocal", "Acid", "Percussive", "Sub-Heavy"] },
-];
-const QUICK_MENU_TAGS = ["Warmup", "Peak", "Closing", "Hypnotic", "Vocal", "Acid"];
 
 type SortColumn = "default" | "title" | "artist" | "bpm" | "key" | "duration";
 
@@ -140,7 +139,7 @@ function NavItem({
 }: {
   icon: React.ReactNode;
   label: string;
-  count: number;
+  count?: number;
   active: boolean;
   dropPlaylistId?: number;
   isDropHover?: boolean;
@@ -178,9 +177,46 @@ function NavItem({
         {icon}
       </span>
       <span className="relative z-10 flex-1 truncate text-start">{label}</span>
-      <span className="relative z-10 text-xs font-medium text-muted-foreground tabular-nums">
-        {isDropHover ? "+1" : count}
-      </span>
+      {(count !== undefined || isDropHover) && (
+        <span className="relative z-10 text-xs font-medium text-muted-foreground tabular-nums">
+          {isDropHover ? "+1" : count}
+        </span>
+      )}
+    </button>
+  );
+}
+
+function RowCheckbox({
+  checked,
+  indeterminate,
+  ariaLabel,
+  onClick,
+}: {
+  checked: boolean;
+  indeterminate?: boolean;
+  ariaLabel: string;
+  onClick: (e: React.MouseEvent) => void;
+}) {
+  const active = checked || indeterminate;
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={indeterminate ? "mixed" : checked}
+      aria-label={ariaLabel}
+      onClick={onClick}
+      className={cn(
+        "grid size-4 shrink-0 place-items-center rounded-[4px] border transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        active
+          ? "border-phosphor bg-phosphor text-white"
+          : "border-border-strong bg-background/60 text-transparent hover:border-foreground/45"
+      )}
+    >
+      {indeterminate ? (
+        <Minus className="size-2.5 stroke-[3]" />
+      ) : (
+        <Check className="size-2.5 stroke-[3]" />
+      )}
     </button>
   );
 }
@@ -214,6 +250,8 @@ function StatusReadout({
 
 export const App: React.FC = () => {
   const [isDark, setIsDark] = useState(true);
+  const [studioSettings, setStudioSettings] = useState<StudioSettings>(DEFAULT_STUDIO_SETTINGS);
+  const [activeView, setActiveView] = useState<"studio" | "settings">("studio");
   const [tracks, setTracks] = useState<Track[]>([]);
   const [playlists, setPlaylists] = useState<PlaylistNode[]>([]);
   const [trackMatches, setTrackMatches] = useState<TrackMatch[]>([]);
@@ -258,6 +296,7 @@ export const App: React.FC = () => {
   const [smartMinRating, setSmartMinRating] = useState(0);
 
   const [customTagInput, setCustomTagInput] = useState("");
+  const [batchNewTagInput, setBatchNewTagInput] = useState("");
 
   // USB export & health state
   const [usbTarget, setUsbTarget] = useState<UsbVolumeCandidate | null>(null);
@@ -318,6 +357,7 @@ export const App: React.FC = () => {
 
   const refreshLibraryState = useCallback(async (loadFirstTrack = false) => {
     const fresh = await FerriteApi.bootstrap();
+    if (fresh.settings) setStudioSettings(fresh.settings);
     setTracks(fresh.tracks);
     setPlaylists(fresh.playlists);
     setTrackMatches(fresh.track_matches ?? []);
@@ -332,6 +372,12 @@ export const App: React.FC = () => {
   useEffect(() => {
     FerriteApi.bootstrap()
       .then((payload) => {
+        if (payload.settings) {
+          setStudioSettings(payload.settings);
+          setQuantizeSnap(payload.settings.quantize_snap_default);
+          setConvertForOlderPlayers(payload.settings.usb_convert_for_older_cdjs);
+          setMatchUsbLoudness(payload.settings.usb_match_loudness);
+        }
         setTracks(payload.tracks);
         setPlaylists(payload.playlists);
         setTrackMatches(payload.track_matches ?? []);
@@ -340,6 +386,33 @@ export const App: React.FC = () => {
       })
       .catch((err) => toast.error(`Unable to open library: ${String(err)}`));
   }, []);
+
+  useEffect(() => {
+    deck.setHeadroomEnabled(studioSettings.preview_headroom_match);
+    deckB.setHeadroomEnabled(studioSettings.preview_headroom_match);
+  }, [deck, deckB, studioSettings.preview_headroom_match]);
+
+  const handleUpdateStudioSettings = async (next: StudioSettings) => {
+    const saved = await FerriteApi.saveStudioSettings(next);
+    setStudioSettings(saved);
+    setQuantizeSnap(saved.quantize_snap_default);
+    setConvertForOlderPlayers(saved.usb_convert_for_older_cdjs);
+    setMatchUsbLoudness(saved.usb_match_loudness);
+  };
+
+  const handleGlobalRenameOrDeleteTag = async (oldName: string, newName: string | null) => {
+    const saved = await FerriteApi.renameOrDeleteTag(oldName, newName);
+    setStudioSettings(saved);
+    const fresh = await refreshLibraryState(false);
+    if (activeTrack) {
+      const refreshedActive = fresh.tracks.find((t) => t.id === activeTrack.id);
+      if (refreshedActive) {
+        setActiveTrack((prev) =>
+          prev ? { ...refreshedActive, waveform: prev.waveform } : refreshedActive
+        );
+      }
+    }
+  };
 
   useEffect(() => {
     deck.onStop = () => setIsPlaying(false);
@@ -399,7 +472,7 @@ export const App: React.FC = () => {
     let shownBars = "";
     let shownCueLabel = "";
 
-    return clock.subscribe((ms) => {
+    const renderReadout = (ms: number) => {
       const time = formatTimecode(ms);
       if (time !== shownTime && timecodeRef.current) {
         shownTime = time;
@@ -454,20 +527,25 @@ export const App: React.FC = () => {
         shownCueLabel = "Next marker";
         nextCueNameRef.current.textContent = "Next marker";
       }
-    });
-  }, [deck]);
+    };
+
+    renderReadout(clock.ms);
+    return clock.subscribe(renderReadout);
+  }, [deck, activeView, activeTrack]);
 
   useEffect(() => {
     const { clock } = deckB;
     let shown = "";
-    return clock.subscribe((ms) => {
+    const renderTimeB = (ms: number) => {
       const time = formatTimecode(ms);
       if (time !== shown && timecodeBRef.current) {
         shown = time;
         timecodeBRef.current.textContent = time;
       }
-    });
-  }, [deckB]);
+    };
+    renderTimeB(clock.ms);
+    return clock.subscribe(renderTimeB);
+  }, [deckB, activeView, showBlendDeck, blendTrack]);
 
   // Native macOS Tauri Webview file/folder drag-and-drop listener
   useEffect(() => {
@@ -785,9 +863,20 @@ export const App: React.FC = () => {
       }, 40);
 
       if (droppedPlId !== null) {
-        const nextPls = await FerriteApi.addTrackToCrate(droppedPlId, tr.id);
+        const dragIds =
+          selectedTrackIds.includes(tr.id) && selectedTrackIds.length > 1
+            ? selectedTrackIds
+            : [tr.id];
+        let nextPls = playlists;
+        for (const tid of dragIds) {
+          nextPls = await FerriteApi.addTrackToCrate(droppedPlId, tid);
+        }
         setPlaylists(nextPls);
-        toast.success(`Added “${tr.title}” to ${droppedPlName ?? "playlist"}`);
+        toast.success(
+          dragIds.length > 1
+            ? `Added ${dragIds.length} songs to ${droppedPlName ?? "playlist"}`
+            : `Added “${tr.title}” to ${droppedPlName ?? "playlist"}`
+        );
       } else if (droppedDeck === "B") {
         await loadTrackOnBlendDeck(tr.id, true);
       } else if (droppedDeck === "A") {
@@ -916,11 +1005,32 @@ export const App: React.FC = () => {
     await syncUpdatedTrack(updated, true);
   };
 
+  const ensureTagSavedInSettings = async (tag: string) => {
+    const clean = tag.trim();
+    if (!clean) return;
+    const exists = studioSettings.tag_categories.some((c) =>
+      c.tags.some((t) => t.toLowerCase() === clean.toLowerCase())
+    );
+    if (exists) return;
+    const nextCats =
+      studioSettings.tag_categories.length > 0
+        ? studioSettings.tag_categories.map((c, idx) =>
+            idx === 0 ? { ...c, tags: [...c.tags, clean] } : c
+          )
+        : [{ id: "custom", name: "Custom", tags: [clean] }];
+    const saved = await FerriteApi.saveStudioSettings({
+      ...studioSettings,
+      tag_categories: nextCats,
+    });
+    setStudioSettings(saved);
+  };
+
   const handleAddCustomTag = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeTrack || !customTagInput.trim()) return;
     const clean = customTagInput.trim();
     setCustomTagInput("");
+    await ensureTagSavedInSettings(clean);
     if (activeTrack.tags.some((t) => t.toLowerCase() === clean.toLowerCase())) return;
     const updated = await FerriteApi.setTrackTags(activeTrack.id, [...activeTrack.tags, clean]);
     await syncUpdatedTrack(updated, true);
@@ -963,16 +1073,37 @@ export const App: React.FC = () => {
     await syncUpdatedTrack(updated, true);
   };
 
-  const handleBatchAddTag = async (tag: string) => {
+  const handleBatchToggleTag = async (tag: string) => {
     if (selectedTrackIds.length === 0) return;
-    for (const id of selectedTrackIds) {
-      const tr = tracks.find((t) => t.id === id);
-      if (tr && !tr.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) {
-        await FerriteApi.setTrackTags(id, [...tr.tags, tag]);
-      }
+    const selectedSongs = tracks.filter((t) => selectedTrackIds.includes(t.id));
+    const allHaveTag =
+      selectedSongs.length > 0 &&
+      selectedSongs.every((t) => t.tags.some((tg) => tg.toLowerCase() === tag.toLowerCase()));
+
+    for (const tr of selectedSongs) {
+      const nextTags = allHaveTag
+        ? tr.tags.filter((tg) => tg.toLowerCase() !== tag.toLowerCase())
+        : tr.tags.some((tg) => tg.toLowerCase() === tag.toLowerCase())
+          ? tr.tags
+          : [...tr.tags, tag];
+      const updated = await FerriteApi.setTrackTags(tr.id, nextTags);
+      if (activeTrack?.id === tr.id) setActiveTrack(updated);
     }
     await refreshLibraryState(false);
-    toast.success(`Tagged ${selectedTrackIds.length} songs with “${tag}”`);
+    toast.success(
+      allHaveTag
+        ? `Removed “${tag}” from ${selectedTrackIds.length} ${selectedTrackIds.length === 1 ? "song" : "songs"}`
+        : `Tagged ${selectedTrackIds.length} ${selectedTrackIds.length === 1 ? "song" : "songs"} with “${tag}”`
+    );
+  };
+
+  const handleBatchCreateAndApplyTag = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = batchNewTagInput.trim();
+    if (!clean || selectedTrackIds.length === 0) return;
+    setBatchNewTagInput("");
+    await ensureTagSavedInSettings(clean);
+    await handleBatchToggleTag(clean);
   };
 
   const handleBatchAddToPlaylist = async (playlist: PlaylistNode) => {
@@ -982,7 +1113,60 @@ export const App: React.FC = () => {
       latest = await FerriteApi.addTrackToCrate(playlist.id, id);
     }
     setPlaylists(latest);
-    toast.success(`Added ${selectedTrackIds.length} songs to “${playlist.name}”`);
+    toast.success(
+      `Added ${selectedTrackIds.length} ${selectedTrackIds.length === 1 ? "song" : "songs"} to “${playlist.name}”`
+    );
+  };
+
+  const handleBatchRemoveFromCurrentPlaylist = async () => {
+    if (!selectedNode || selectedNode.is_folder || selectedNode.smart_rule) return;
+    if (selectedTrackIds.length === 0) return;
+    let latest = playlists;
+    for (const id of selectedTrackIds) {
+      latest = await FerriteApi.removeTrackFromCrate(selectedNode.id, id);
+    }
+    setPlaylists(latest);
+    toast(`Removed ${selectedTrackIds.length} from “${selectedNode.name}”`);
+    setSelectedTrackIds([]);
+  };
+
+  const handleBatchRate = async (rating: number) => {
+    if (selectedTrackIds.length === 0) return;
+    for (const id of selectedTrackIds) {
+      const updated = await FerriteApi.updateTrackPrep({ track_id: id, rating });
+      if (activeTrack?.id === id) setActiveTrack(updated);
+    }
+    await refreshLibraryState(false);
+    toast(`Rated ${selectedTrackIds.length} ${selectedTrackIds.length === 1 ? "song" : "songs"}`);
+  };
+
+  const handleBatchDeleteTracks = async () => {
+    if (selectedTrackIds.length === 0) return;
+    const count = selectedTrackIds.length;
+    await FerriteApi.deleteTracksBatch(selectedTrackIds);
+    setSelectedTrackIds([]);
+    await refreshLibraryState(activeTrack ? selectedTrackIds.includes(activeTrack.id) : false);
+    toast(`Removed ${count} ${count === 1 ? "song" : "songs"} from library`);
+  };
+
+  const handleRowCheckboxClick = (trId: number, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (e.shiftKey && lastClickedTrackIdRef.current !== null) {
+      const ids = visibleTracks.map((vt) => vt.id);
+      const aIdx = ids.indexOf(lastClickedTrackIdRef.current);
+      const bIdx = ids.indexOf(trId);
+      if (aIdx !== -1 && bIdx !== -1) {
+        const [lo, hi] = aIdx < bIdx ? [aIdx, bIdx] : [bIdx, aIdx];
+        const rangeIds = ids.slice(lo, hi + 1);
+        setSelectedTrackIds((prev) => Array.from(new Set([...prev, ...rangeIds])));
+        lastClickedTrackIdRef.current = trId;
+        return;
+      }
+    }
+    setSelectedTrackIds((prev) =>
+      prev.includes(trId) ? prev.filter((id) => id !== trId) : [...prev, trId]
+    );
+    lastClickedTrackIdRef.current = trId;
   };
 
   const handleRecoverFromCdjUsb = async (vol: UsbVolumeCandidate) => {
@@ -1085,14 +1269,17 @@ export const App: React.FC = () => {
     }).length;
   }, [tracks, activeTrack, pitchPct, pairedPartnerIds]);
 
-  // Collect all unique tags present in library + default My Tag palette
+  // Collect all unique tags from user-configured Settings categories + any custom tags on songs
   const allAvailableTags = useMemo(() => {
     const out: string[] = [];
     const seen = new Set<string>();
-    for (const g of MY_TAG_GROUPS) {
+    for (const g of studioSettings.tag_categories) {
       for (const t of g.tags) {
-        seen.add(t.toLowerCase());
-        out.push(t);
+        const clean = t.trim();
+        if (clean && !seen.has(clean.toLowerCase())) {
+          seen.add(clean.toLowerCase());
+          out.push(clean);
+        }
       }
     }
     for (const tr of tracks) {
@@ -1105,7 +1292,7 @@ export const App: React.FC = () => {
       }
     }
     return out;
-  }, [tracks]);
+  }, [studioSettings.tag_categories, tracks]);
 
   // Compute aggregated song count for any folder (fixes Rekordbox's dead parent folders!)
   const folderTrackIdsMap = useMemo(() => {
@@ -1260,9 +1447,9 @@ export const App: React.FC = () => {
     setHealthReport(null);
     try {
       const rep = await FerriteApi.exportCdjUsb(usbTarget.path, {
-        device_name: usbTarget.name || "CLUB_USB",
+        device_name: usbTarget.name || studioSettings.default_usb_name || "CLUB_USB",
         allow_flac: !convertForOlderPlayers,
-        include_onelibrary: true,
+        include_onelibrary: studioSettings.usb_include_onelibrary,
         selected_playlist_ids: null,
         match_usb_loudness: matchUsbLoudness,
       });
@@ -1564,7 +1751,9 @@ export const App: React.FC = () => {
           >
             <span className="led size-1.5" />
             <span className="type-caption max-w-[200px] truncate font-semibold text-foreground">
-              {draggedTrack.title}
+              {selectedTrackIds.includes(draggedTrack.id) && selectedTrackIds.length > 1
+                ? `${selectedTrackIds.length} songs`
+                : draggedTrack.title}
             </span>
             {hoverDropPlaylistName && (
               <span className="type-caption font-medium text-phosphor-ink">
@@ -1633,15 +1822,18 @@ export const App: React.FC = () => {
             aria-label="Music library"
             className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-2.5 pt-2 pb-5"
           >
-            {/* Segment A: Library & Apple Music / iTunes Bridge */}
+            {/* Segment A: Library, Apple Music & Settings */}
             <div className="flex flex-col gap-1">
               <div className="type-overline px-2 pb-1">Library</div>
               <NavItem
                 icon={<Disc3 className="size-4" />}
                 label="All songs"
                 count={tracks.length}
-                active={selectedPlaylistId === null}
-                onSelect={() => setSelectedPlaylistId(null)}
+                active={activeView === "studio" && selectedPlaylistId === null}
+                onSelect={() => {
+                  setActiveView("studio");
+                  setSelectedPlaylistId(null);
+                }}
               />
               <button
                 type="button"
@@ -1655,6 +1847,12 @@ export const App: React.FC = () => {
                   {appleSyncBusy ? "Syncing…" : "Sync"}
                 </span>
               </button>
+              <NavItem
+                icon={<Settings className="size-4" />}
+                label="Settings"
+                active={activeView === "settings"}
+                onSelect={() => setActiveView("settings")}
+              />
             </div>
 
             {/* Segment B: Playlists, Aggregated Folders & Smart Lists */}
@@ -1849,14 +2047,17 @@ export const App: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setSelectedPlaylistId(folder.id)}
+                        onClick={() => {
+                          setActiveView("studio");
+                          setSelectedPlaylistId(folder.id);
+                        }}
                         title={`Show all ${folderTotal} songs inside ${folder.name}`}
                         className="type-caption flex min-w-0 flex-1 items-center gap-1.5 py-1 text-start font-medium"
                       >
                         <Folder
                           className={cn(
                             "size-3.5 shrink-0",
-                            isFolderSelected && "text-phosphor-ink"
+                            activeView === "studio" && isFolderSelected && "text-phosphor-ink"
                           )}
                         />
                         <span className="flex-1 truncate">{folder.name}</span>
@@ -1880,10 +2081,13 @@ export const App: React.FC = () => {
                             }
                             label={pl.name}
                             count={pl.track_ids.length}
-                            active={selectedPlaylistId === pl.id}
+                            active={activeView === "studio" && selectedPlaylistId === pl.id}
                             dropPlaylistId={pl.smart_rule ? undefined : pl.id}
                             isDropHover={!pl.smart_rule && hoverDropPlaylistId === pl.id}
-                            onSelect={() => setSelectedPlaylistId(pl.id)}
+                            onSelect={() => {
+                              setActiveView("studio");
+                              setSelectedPlaylistId(pl.id);
+                            }}
                           />
                         ))}
                       </div>
@@ -1904,10 +2108,13 @@ export const App: React.FC = () => {
                   }
                   label={pl.name}
                   count={pl.track_ids.length}
-                  active={selectedPlaylistId === pl.id}
+                  active={activeView === "studio" && selectedPlaylistId === pl.id}
                   dropPlaylistId={pl.smart_rule ? undefined : pl.id}
                   isDropHover={!pl.smart_rule && hoverDropPlaylistId === pl.id}
-                  onSelect={() => setSelectedPlaylistId(pl.id)}
+                  onSelect={() => {
+                    setActiveView("studio");
+                    setSelectedPlaylistId(pl.id);
+                  }}
                 />
               ))}
             </div>
@@ -1944,7 +2151,22 @@ export const App: React.FC = () => {
           </div>
         </aside>
 
-        {/* MAIN STUDIO WORKSPACE */}
+        {/* MAIN STUDIO WORKSPACE OR FULL SETTINGS PAGE */}
+        {activeView === "settings" ? (
+          <SettingsView
+            settings={studioSettings}
+            tracks={tracks}
+            isDark={isDark}
+            maintainBusy={maintainBusy}
+            onSetTheme={setTheme}
+            onUpdateSettings={handleUpdateStudioSettings}
+            onRenameOrDeleteTag={handleGlobalRenameOrDeleteTag}
+            onMaintainLibrary={() => handleMaintainLibrary(isTauriRuntime())}
+            onExportBackup={handleExportFreeBackup}
+            onExportRekordboxXml={handleExportRekordboxXml}
+            onClose={() => setActiveView("studio")}
+          />
+        ) : (
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           {/* ZONE 2 — PLAYER, WAVEFORM & PREP CONTROLS */}
           <section
@@ -1986,16 +2208,25 @@ export const App: React.FC = () => {
                       </PopoverTrigger>
                       <PopoverContent align="start" className="w-72 p-3.5">
                         <div className="flex flex-col gap-3">
-                          <div className="flex flex-col gap-0.5">
-                            <div className="type-body font-semibold">Quick tags (CDJ My Tag)</div>
-                            <p className="type-caption text-muted-foreground">
-                              Click to tag vibe and moment — feeds smart lists and CDJ search.
-                            </p>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex flex-col gap-0.5">
+                              <div className="type-body font-semibold">Tags</div>
+                              <p className="type-caption text-muted-foreground">
+                                Click to toggle tags on this song.
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setActiveView("settings")}
+                              className="text-xs font-medium text-phosphor-ink hover:underline"
+                            >
+                              Manage…
+                            </button>
                           </div>
 
-                          {MY_TAG_GROUPS.map((grp) => (
-                            <div key={grp.group} className="flex flex-col gap-1.5">
-                              <span className="type-overline">{grp.group}</span>
+                          {studioSettings.tag_categories.map((grp) => (
+                            <div key={grp.id} className="flex flex-col gap-1.5">
+                              <span className="type-overline">{grp.name}</span>
                               <div className="flex flex-wrap gap-1">
                                 {grp.tags.map((tg) => {
                                   const on = activeTrack.tags.some(
@@ -2024,7 +2255,7 @@ export const App: React.FC = () => {
 
                           <form onSubmit={handleAddCustomTag} className="flex gap-1.5 pt-0.5">
                             <Input
-                              placeholder="Custom tag (e.g. 303, Vinyl)…"
+                              placeholder="+ Create new tag…"
                               value={customTagInput}
                               onChange={(e) => setCustomTagInput(e.target.value)}
                               className="h-7 text-xs"
@@ -2076,10 +2307,14 @@ export const App: React.FC = () => {
                     <div className="flex flex-col items-end gap-0.5">
                       <span className="type-overline">Key</span>
                       <span className="text-[0.9375rem] leading-none font-semibold">
-                        {activeKeyInfo.camelot}
-                        <span className="ms-1.5 text-xs font-normal text-muted-foreground">
-                          {activeKeyInfo.classic}
-                        </span>
+                        {studioSettings.key_display === "musical"
+                          ? activeKeyInfo.classic
+                          : activeKeyInfo.camelot}
+                        {studioSettings.key_display === "both" && (
+                          <span className="ms-1.5 text-xs font-normal text-muted-foreground">
+                            {activeKeyInfo.classic}
+                          </span>
+                        )}
                       </span>
                     </div>
                   </>
@@ -2595,18 +2830,27 @@ export const App: React.FC = () => {
                       <div className="flex flex-col gap-3">
                         <div className="flex items-center justify-between">
                           <span className="type-body font-semibold">Filter by tag</span>
-                          {activeTagFilterCount > 0 && (
+                          <div className="flex items-center gap-2.5">
+                            {activeTagFilterCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIncludedFilterTags([]);
+                                  setExcludedFilterTags([]);
+                                }}
+                                className="text-xs font-medium text-muted-foreground hover:text-foreground"
+                              >
+                                Reset
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => {
-                                setIncludedFilterTags([]);
-                                setExcludedFilterTags([]);
-                              }}
+                              onClick={() => setActiveView("settings")}
                               className="text-xs font-medium text-phosphor-ink hover:underline"
                             >
-                              Reset
+                              Manage tags…
                             </button>
-                          )}
+                          </div>
                         </div>
                         <p className="type-caption text-muted-foreground">
                           Click once to require a tag, twice to hide songs with it.
@@ -2698,6 +2942,184 @@ export const App: React.FC = () => {
               </div>
             </div>
 
+            {/* Prominent Multi-Select Action Bar — appears right above the table as soon as 1+ row is checked */}
+            {selectedTrackIds.length >= 1 && (
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-phosphor/25 bg-phosphor/[0.06] px-5 py-2">
+                <div className="flex items-center gap-3">
+                  <span className="type-caption font-semibold text-foreground tabular-nums">
+                    {selectedTrackIds.length}{" "}
+                    {selectedTrackIds.length === 1 ? "song selected" : "songs selected"}
+                  </span>
+                  {selectedTrackIds.length < visibleTracks.length && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTrackIds(visibleTracks.map((t) => t.id))}
+                      className="text-xs font-medium text-phosphor-ink hover:underline"
+                    >
+                      Select all ({visibleTracks.length})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTrackIds([])}
+                    className="text-xs font-medium text-muted-foreground hover:text-foreground"
+                  >
+                    Clear
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Grouped, Customizable Tag Popover (replaces hardcoded flat dropdown!) */}
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button variant="outline" flat size="xs" className="bg-card">
+                        <Tag className="size-3" />
+                        <span>Tag songs</span>
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent align="end" className="w-76 p-3.5">
+                      <div className="flex flex-col gap-3">
+                        <div className="flex items-center justify-between">
+                          <span className="type-body font-semibold">
+                            Tag {selectedTrackIds.length}{" "}
+                            {selectedTrackIds.length === 1 ? "song" : "songs"}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setActiveView("settings")}
+                            className="text-xs font-medium text-phosphor-ink hover:underline"
+                          >
+                            Edit tag groups…
+                          </button>
+                        </div>
+
+                        {studioSettings.tag_categories.map((cat) => (
+                          <div key={cat.id} className="flex flex-col gap-1.5">
+                            <span className="type-overline">{cat.name}</span>
+                            <div className="flex flex-wrap gap-1">
+                              {cat.tags.map((tg) => {
+                                const selectedSongs = tracks.filter((t) =>
+                                  selectedTrackIds.includes(t.id)
+                                );
+                                const allHave =
+                                  selectedSongs.length > 0 &&
+                                  selectedSongs.every((t) =>
+                                    t.tags.some((x) => x.toLowerCase() === tg.toLowerCase())
+                                  );
+                                const someHave =
+                                  !allHave &&
+                                  selectedSongs.some((t) =>
+                                    t.tags.some((x) => x.toLowerCase() === tg.toLowerCase())
+                                  );
+                                return (
+                                  <button
+                                    key={tg}
+                                    type="button"
+                                    aria-pressed={allHave}
+                                    onClick={() => void handleBatchToggleTag(tg)}
+                                    className={cn(
+                                      "inline-flex h-6 items-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors",
+                                      allHave
+                                        ? "border-phosphor/50 bg-phosphor/15 text-phosphor-ink"
+                                        : someHave
+                                          ? "border-phosphor/35 bg-card text-foreground"
+                                          : "border-border bg-card text-muted-foreground hover:text-foreground"
+                                    )}
+                                  >
+                                    {allHave && <Check className="size-3" />}
+                                    <span>{tg}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+
+                        <form
+                          onSubmit={handleBatchCreateAndApplyTag}
+                          className="flex gap-1.5 border-t border-border pt-2.5"
+                        >
+                          <Input
+                            placeholder="+ Create & apply new tag…"
+                            value={batchNewTagInput}
+                            onChange={(e) => setBatchNewTagInput(e.target.value)}
+                            className="h-7 text-xs"
+                          />
+                          <Button
+                            type="submit"
+                            variant="outline"
+                            flat
+                            size="xs"
+                            disabled={!batchNewTagInput.trim()}
+                          >
+                            Apply
+                          </Button>
+                        </form>
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="outline" flat size="xs" className="bg-card">
+                        <ListMusic className="size-3" />
+                        <span>Add to playlist</span>
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {manualPlaylists.map((pl) => (
+                        <DropdownMenuItem
+                          key={pl.id}
+                          onClick={() => void handleBatchAddToPlaylist(pl)}
+                        >
+                          {pl.name}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
+                  {selectedNode && !selectedNode.is_folder && !selectedNode.smart_rule && (
+                    <Button
+                      variant="outline"
+                      flat
+                      size="xs"
+                      className="bg-card"
+                      onClick={() => void handleBatchRemoveFromCurrentPlaylist()}
+                    >
+                      Remove from playlist
+                    </Button>
+                  )}
+
+                  <div
+                    className="flex h-7 items-center gap-0.5 rounded-md border border-border bg-card px-1.5"
+                    aria-label="Rate selected songs"
+                  >
+                    {[1, 2, 3, 4, 5].map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        title={`Set rating to ${s} stars`}
+                        onClick={() => void handleBatchRate(s)}
+                        className="grid size-5 place-items-center rounded text-muted-foreground/55 hover:text-phosphor-ink"
+                      >
+                        <Star className="size-3" />
+                      </button>
+                    ))}
+                  </div>
+
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => void handleBatchDeleteTracks()}
+                    className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                  >
+                    <Trash2 className="size-3" />
+                    <span>Delete</span>
+                  </Button>
+                </div>
+              </div>
+            )}
+
             {/* Song Table */}
             <div className="min-h-0 flex-1 overflow-y-auto scroll-pt-9 overscroll-contain">
               {visibleTracks.length === 0 ? (
@@ -2761,7 +3183,32 @@ export const App: React.FC = () => {
                 <table className="w-full table-fixed border-collapse">
                   <thead className="sticky top-0 z-10 border-b border-border bg-background/95 backdrop-blur-xs">
                     <tr className="h-9">
-                      <th className="type-overline w-14 ps-4 pe-2 text-start">#</th>
+                      <th className="w-10 ps-4 pe-1 text-start">
+                        <div className="flex items-center">
+                          <RowCheckbox
+                            checked={
+                              visibleTracks.length > 0 &&
+                              visibleTracks.every((t) => selectedTrackIds.includes(t.id))
+                            }
+                            indeterminate={
+                              selectedTrackIds.length > 0 &&
+                              visibleTracks.some((t) => selectedTrackIds.includes(t.id)) &&
+                              !visibleTracks.every((t) => selectedTrackIds.includes(t.id))
+                            }
+                            ariaLabel="Select all songs in view"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const allChecked =
+                                visibleTracks.length > 0 &&
+                                visibleTracks.every((t) => selectedTrackIds.includes(t.id));
+                              setSelectedTrackIds(
+                                allChecked ? [] : visibleTracks.map((t) => t.id)
+                              );
+                            }}
+                          />
+                        </div>
+                      </th>
+                      <th className="type-overline w-12 px-1.5 text-start">#</th>
                       <th className="type-overline px-2.5 text-start">
                         <button
                           type="button"
@@ -2832,27 +3279,9 @@ export const App: React.FC = () => {
                           onPointerDown={(e) => beginRowPointerDrag(e, tr)}
                           onClick={(e) => {
                             if (suppressNextRowClickRef.current) return;
-                            if (e.metaKey || e.ctrlKey) {
-                              setSelectedTrackIds((prev) =>
-                                prev.includes(tr.id)
-                                  ? prev.filter((id) => id !== tr.id)
-                                  : [...prev, tr.id]
-                              );
-                              lastClickedTrackIdRef.current = tr.id;
+                            if (e.metaKey || e.ctrlKey || e.shiftKey) {
+                              handleRowCheckboxClick(tr.id, e);
                               return;
-                            }
-                            if (e.shiftKey && lastClickedTrackIdRef.current !== null) {
-                              const ids = visibleTracks.map((vt) => vt.id);
-                              const aIdx = ids.indexOf(lastClickedTrackIdRef.current);
-                              const bIdx = ids.indexOf(tr.id);
-                              if (aIdx !== -1 && bIdx !== -1) {
-                                const [lo, hi] = aIdx < bIdx ? [aIdx, bIdx] : [bIdx, aIdx];
-                                setSelectedTrackIds(ids.slice(lo, hi + 1));
-                                return;
-                              }
-                            }
-                            if (selectedTrackIds.length > 0) {
-                              setSelectedTrackIds([]);
                             }
                             lastClickedTrackIdRef.current = tr.id;
                             if (e.altKey) {
@@ -2873,8 +3302,22 @@ export const App: React.FC = () => {
                             isBeingDragged && "opacity-45"
                           )}
                         >
-                          <td className="ps-4 pe-2 text-xs text-muted-foreground tabular-nums">
-                            <div className="flex items-center gap-1.5">
+                          <td
+                            className="ps-4 pe-1"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => handleRowCheckboxClick(tr.id, e)}
+                          >
+                            <div className="flex items-center">
+                              <RowCheckbox
+                                checked={isBatchSelected}
+                                ariaLabel={`Select ${tr.title}`}
+                                onClick={(e) => handleRowCheckboxClick(tr.id, e)}
+                              />
+                            </div>
+                          </td>
+
+                          <td className="px-1.5 text-xs text-muted-foreground tabular-nums">
+                            <div className="flex items-center gap-1">
                               <GripVertical
                                 className="size-3.5 shrink-0 text-muted-foreground/30 opacity-0 transition-opacity group-hover/row:opacity-100"
                                 aria-hidden
@@ -2944,10 +3387,16 @@ export const App: React.FC = () => {
                                     : "text-muted-foreground"
                                 )}
                               >
-                                <span>{keyEntry.camelot}</span>
-                                <span className="text-xs text-muted-foreground/80">
-                                  {keyEntry.classic}
+                                <span>
+                                  {studioSettings.key_display === "musical"
+                                    ? keyEntry.classic
+                                    : keyEntry.camelot}
                                 </span>
+                                {studioSettings.key_display === "both" && (
+                                  <span className="text-xs text-muted-foreground/80">
+                                    {keyEntry.classic}
+                                  </span>
+                                )}
                                 {isHarmonic && (
                                   <span
                                     className="size-1.5 shrink-0 rounded-full bg-success"
@@ -3032,9 +3481,18 @@ export const App: React.FC = () => {
 
                                 <DropdownMenuSeparator />
 
-                                <DropdownMenuLabel>Quick tags</DropdownMenuLabel>
+                                <div className="flex items-center justify-between px-2 pb-0.5">
+                                  <DropdownMenuLabel className="p-0">Tags</DropdownMenuLabel>
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveView("settings")}
+                                    className="text-[11px] font-medium text-phosphor-ink hover:underline"
+                                  >
+                                    Manage…
+                                  </button>
+                                </div>
                                 <div className="flex flex-wrap gap-1 px-2.5 py-1">
-                                  {QUICK_MENU_TAGS.map((tg) => {
+                                  {allAvailableTags.slice(0, 8).map((tg) => {
                                     const has = tr.tags.some(
                                       (t) => t.toLowerCase() === tg.toLowerCase()
                                     );
@@ -3133,62 +3591,9 @@ export const App: React.FC = () => {
                 </table>
               )}
             </div>
-
-            {/* Contextual Floating Batch Action Bar — ONLY visible when 2+ songs are Cmd/Shift-selected */}
-            {selectedTrackIds.length >= 2 && (
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border bg-card px-5 py-2.5">
-                <span className="type-caption font-semibold text-foreground tabular-nums">
-                  {selectedTrackIds.length} songs selected
-                </span>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="outline" flat size="xs">
-                        <Tag className="size-3" />
-                        <span>Batch tag</span>
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      {allAvailableTags.slice(0, 12).map((tg) => (
-                        <DropdownMenuItem key={tg} onClick={() => void handleBatchAddTag(tg)}>
-                          {tg}
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="outline" flat size="xs">
-                        <ListMusic className="size-3" />
-                        <span>Add to playlist</span>
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      {manualPlaylists.map((pl) => (
-                        <DropdownMenuItem
-                          key={pl.id}
-                          onClick={() => void handleBatchAddToPlaylist(pl)}
-                        >
-                          {pl.name}
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    onClick={() => setSelectedTrackIds([])}
-                  >
-                    Clear
-                  </Button>
-                </div>
-              </div>
-            )}
           </main>
         </div>
+        )}
 
         {/* EXPORT TO USB & REKORDBOX DIALOG */}
         <Dialog open={showUsbDialog} onOpenChange={setShowUsbDialog}>
