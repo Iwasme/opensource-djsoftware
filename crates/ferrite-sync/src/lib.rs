@@ -156,6 +156,27 @@ pub fn export_to_usb(
         snapshot.export_date = Utc::now().format("%Y-%m-%d").to_string();
     }
 
+    // Guard against duplicate sibling playlists (prevents Rekordbox 7.0–7.2.x duplicate-playlist corruption)
+    {
+        let mut deduped: Vec<ferrite_types::PlaylistNode> = Vec::with_capacity(snapshot.playlists.len());
+        for node in snapshot.playlists.drain(..) {
+            if let Some(existing) = deduped.iter_mut().find(|p| {
+                p.parent_id == node.parent_id
+                    && p.is_folder == node.is_folder
+                    && p.name.eq_ignore_ascii_case(&node.name)
+            }) {
+                for tid in node.track_ids {
+                    if !existing.track_ids.contains(&tid) {
+                        existing.track_ids.push(tid);
+                    }
+                }
+            } else {
+                deduped.push(node);
+            }
+        }
+        snapshot.playlists = deduped;
+    }
+
     // Filter playlists & tracks if specific playlists were chosen
     if let Some(ref selected_ids) = options.selected_playlist_ids {
         if !selected_ids.is_empty() {
@@ -273,6 +294,39 @@ pub fn export_to_usb(
                 total_bytes_written += bytes;
             }
             manifest.files.insert(usb_audio_rel.clone(), sync_token);
+        }
+
+        // Hard anti-Rekordbox-7.2.18 guard: NEVER allow database entries on USB without verified audio bytes!
+        if src_exists {
+            let copied_meta = fs::metadata(&dst_audio_fs).map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!(
+                        "Pre-flight halted: USB audio file missing after transfer ({}): {e}",
+                        dst_audio_fs.display()
+                    ),
+                )
+            })?;
+            if copied_meta.len() == 0 {
+                return Err(SyncError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!(
+                        "Pre-flight halted: 0-byte audio file on USB ({})",
+                        dst_audio_fs.display()
+                    ),
+                )));
+            }
+        }
+
+        // Mirror structured My Tags into the USB comment suffix (`/* tag1 / tag2 */`) so legacy
+        // CDJ-2000NXS2 / XDJ-RX hardware text search finds My Tags just like CDJ-3000 / XDJ-AZ!
+        if !track.tags.is_empty() && !track.comment.contains("/*") {
+            let tag_block = format!("/* {} */", track.tags.join(" / "));
+            track.comment = if track.comment.trim().is_empty() {
+                tag_block
+            } else {
+                format!("{} {tag_block}", track.comment.trim())
+            };
         }
 
         let bucket = format!("P{:03}", track.id % 1000);
@@ -561,7 +615,9 @@ mod tests {
                 is_folder: false,
                 sort_order: 1,
                 track_ids: vec![1],
+                smart_rule: None,
             }],
+            track_matches: vec![],
         };
 
         let opts = UsbExportOptions::default();

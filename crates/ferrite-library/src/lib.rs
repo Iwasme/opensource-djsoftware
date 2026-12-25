@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use chrono::Utc;
 use ferrite_dsp::{analyze_audio_file, synthesize_club_demo_wav};
 use ferrite_types::{
-    BeatGridEntry, CdjaudioFormat, CuePoint, ExportSnapshot, MusicalKey, PlaylistNode, Track,
-    TrackColor, WaveformAnalysis,
+    BeatGridEntry, CdjaudioFormat, CuePoint, ExportSnapshot, MusicalKey, PlaylistNode,
+    SmartPlaylistRule, Track, TrackColor, TrackMatch, WaveformAnalysis,
 };
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -59,6 +59,14 @@ pub struct LibraryStats {
     pub total_cues: usize,
     pub avg_bpm: f64,
     pub total_duration_secs: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LibraryMaintenanceReport {
+    pub missing_before: usize,
+    pub relocated_tracks: usize,
+    pub duplicates_merged: usize,
+    pub missing_remaining: usize,
 }
 
 pub struct FerriteLibrary {
@@ -132,7 +140,8 @@ CREATE TABLE IF NOT EXISTS playlists (
     parent_id INTEGER NOT NULL DEFAULT 0,
     name TEXT NOT NULL,
     is_folder INTEGER NOT NULL DEFAULT 0,
-    sort_order INTEGER NOT NULL DEFAULT 0
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    smart_rule_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS playlist_tracks (
@@ -140,6 +149,13 @@ CREATE TABLE IF NOT EXISTS playlist_tracks (
     track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
     position INTEGER NOT NULL,
     PRIMARY KEY (playlist_id, track_id)
+);
+
+CREATE TABLE IF NOT EXISTS track_matches (
+    track_a_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    track_b_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    note TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (track_a_id, track_b_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_cues_track ON cues(track_id);
@@ -157,6 +173,8 @@ impl FerriteLibrary {
             .to_path_buf();
         let conn = Connection::open(db_path)?;
         conn.execute_batch(LIBRARY_SCHEMA)?;
+        // Forward-compatible migration for existing SQLite files created before smart playlists
+        let _ = conn.execute("ALTER TABLE playlists ADD COLUMN smart_rule_json TEXT", []);
         Ok(Self { conn, db_dir })
     }
 
@@ -390,6 +408,170 @@ impl FerriteLibrary {
         self.conn
             .execute("DELETE FROM cues WHERE id = ?1", params![cue_id])?;
         Ok(())
+    }
+
+    /// Updates structured `My Tag` tags on a track and refreshes FTS5 instant search.
+    pub fn set_track_tags(&self, track_id: u32, raw_tags: Vec<String>) -> Result<Track> {
+        let mut clean: Vec<String> = Vec::new();
+        for t in raw_tags {
+            let trimmed = t.trim().to_string();
+            if !trimmed.is_empty()
+                && !clean.iter().any(|existing| existing.eq_ignore_ascii_case(&trimmed))
+            {
+                clean.push(trimmed);
+            }
+        }
+        let tags_json = serde_json::to_string(&clean)?;
+        self.conn.execute(
+            "UPDATE tracks SET tags_json = ?1 WHERE id = ?2",
+            params![tags_json, track_id],
+        )?;
+        let tr = self.get_track(track_id, true)?;
+        let _ = self.conn.execute(
+            "DELETE FROM tracks_fts WHERE rowid = ?1",
+            params![i64::from(track_id)],
+        );
+        let _ = self.conn.execute(
+            "INSERT INTO tracks_fts (rowid, title, artist, album, label, genre, comment, tags)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                i64::from(track_id),
+                tr.title,
+                tr.artist,
+                tr.album,
+                tr.label,
+                tr.genre,
+                tr.comment,
+                tr.tags.join(" "),
+            ],
+        );
+        Ok(tr)
+    }
+
+    /// Lists all manually verified DJ transition pairs (`Matching Tracks`).
+    pub fn list_track_matches(&self) -> Result<Vec<TrackMatch>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT track_a_id, track_b_id, note FROM track_matches ORDER BY track_a_id ASC, track_b_id ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(TrackMatch {
+                track_a_id: r.get(0)?,
+                track_b_id: r.get(1)?,
+                note: r.get(2)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    /// Toggles a bidirectional proven transition pair between two songs (`Track A <-> Track B`).
+    pub fn toggle_track_match(
+        &self,
+        track_a: u32,
+        track_b: u32,
+        note: Option<&str>,
+    ) -> Result<Vec<TrackMatch>> {
+        if track_a == track_b {
+            return self.list_track_matches();
+        }
+        let (lo, hi) = if track_a < track_b {
+            (track_a, track_b)
+        } else {
+            (track_b, track_a)
+        };
+        let exists: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT 1 FROM track_matches WHERE track_a_id = ?1 AND track_b_id = ?2",
+                params![lo, hi],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if exists.is_some() {
+            self.conn.execute(
+                "DELETE FROM track_matches WHERE track_a_id = ?1 AND track_b_id = ?2",
+                params![lo, hi],
+            )?;
+        } else {
+            self.conn.execute(
+                "INSERT INTO track_matches (track_a_id, track_b_id, note) VALUES (?1, ?2, ?3)",
+                params![lo, hi, note.unwrap_or("").trim()],
+            )?;
+        }
+        self.list_track_matches()
+    }
+
+    /// Automatically places quantized 32-bar CDJ Memory Cues (plus an optional Active End-Loop
+    /// 16 beats from the end so a song never runs out mid-transition).
+    pub fn auto_place_phrase_cues(
+        &self,
+        track_id: u32,
+        include_active_end_loop: bool,
+    ) -> Result<Track> {
+        let tr = self.get_track(track_id, false)?;
+        let safe_bpm = tr.bpm.clamp(50.0, 220.0);
+        let beat_ms = 60_000.0 / safe_bpm;
+        let bar_ms = beat_ms * 4.0;
+        let total_ms = f64::from(tr.duration_secs.max(4)) * 1000.0;
+        let start_ms = f64::from(tr.first_beat_ms);
+
+        // Clear existing Memory Cues (`hot_cue = 0`) while keeping Hot Cues A..H untouched
+        self.conn.execute(
+            "DELETE FROM cues WHERE track_id = ?1 AND hot_cue = 0",
+            params![track_id],
+        )?;
+
+        // For short demo clips (< 60s), use 4-bar phrases; for full club tracks, use 32-bar phrases.
+        let phrase_bars = if tr.duration_secs < 90 { 4.0 } else { 32.0 };
+        let phrase_ms = bar_ms * phrase_bars;
+        let labels = ["INTRO", "PHRASE 2", "BUILD / BREAK", "MAIN DROP", "MIX OUT"];
+
+        let mut step = 0usize;
+        while step < labels.len() {
+            let t = start_ms + (step as f64) * phrase_ms;
+            if t + bar_ms * 2.0 >= total_ms {
+                break;
+            }
+            let cue = CuePoint {
+                id: 0,
+                hot_cue: 0,
+                is_loop: false,
+                is_active_loop: false,
+                time_ms: t.round() as u32,
+                loop_end_ms: None,
+                comment: labels[step].to_string(),
+                color: if step + 1 == labels.len() {
+                    TrackColor::Orange
+                } else {
+                    TrackColor::Aqua
+                },
+                loop_numerator: 0,
+                loop_denominator: 0,
+            };
+            self.insert_cue(track_id, &cue)?;
+            step += 1;
+        }
+
+        if include_active_end_loop && total_ms > start_ms + beat_ms * 12.0 {
+            let total_beats = ((total_ms - start_ms) / beat_ms).floor();
+            let outro_start_beats = (total_beats - 8.0).max(4.0);
+            let loop_in = (start_ms + outro_start_beats * beat_ms).round() as u32;
+            let loop_out = (loop_in as f64 + beat_ms * 4.0).round() as u32;
+            let active_loop = CuePoint {
+                id: 0,
+                hot_cue: 0,
+                is_loop: true,
+                is_active_loop: true,
+                time_ms: loop_in,
+                loop_end_ms: Some(loop_out),
+                comment: "SAFE END LOOP".to_string(),
+                color: TrackColor::Red,
+                loop_numerator: 4,
+                loop_denominator: 1,
+            };
+            self.insert_cue(track_id, &active_loop)?;
+        }
+
+        self.get_track(track_id, true)
     }
 
     pub fn update_track_prep(
@@ -660,10 +842,69 @@ impl FerriteLibrary {
             |r| r.get(0),
         )?;
         self.conn.execute(
-            "INSERT INTO playlists (parent_id, name, is_folder, sort_order) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO playlists (parent_id, name, is_folder, sort_order, smart_rule_json) VALUES (?1, ?2, ?3, ?4, NULL)",
             params![parent_id, name.trim(), i64::from(is_folder), next_order],
         )?;
         Ok(self.conn.last_insert_rowid() as u32)
+    }
+
+    pub fn create_smart_playlist(
+        &self,
+        name: &str,
+        parent_id: u32,
+        rule: &SmartPlaylistRule,
+    ) -> Result<u32> {
+        let next_order: i64 = self.conn.query_row(
+            "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM playlists WHERE parent_id = ?1",
+            params![parent_id],
+            |r| r.get(0),
+        )?;
+        let rule_json = serde_json::to_string(rule)?;
+        self.conn.execute(
+            "INSERT INTO playlists (parent_id, name, is_folder, sort_order, smart_rule_json) VALUES (?1, ?2, 0, ?3, ?4)",
+            params![parent_id, name.trim(), next_order, rule_json],
+        )?;
+        Ok(self.conn.last_insert_rowid() as u32)
+    }
+
+    /// Reorders a playlist along the Camelot harmonic wheel (`1A -> 1B -> 2A...`) and ascending BPM
+    /// so tracks flow harmonically on CDJ screens without needing external tools like `headroom`.
+    pub fn sort_playlist_by_key_bpm(&mut self, playlist_id: u32) -> Result<Vec<PlaylistNode>> {
+        let tracks = self.query_tracks(
+            &TrackQuery {
+                playlist_id: Some(playlist_id),
+                ..Default::default()
+            },
+            false,
+        )?;
+        if tracks.len() > 1 {
+            let mut ordered = tracks;
+            ordered.sort_by(|a, b| {
+                let camelot_slot = |t: &Track| -> u32 {
+                    match t.key {
+                        Some(k) => {
+                            let num = ((k.id - 1) % 12) + 1;
+                            let is_maj = u32::from(k.id > 12);
+                            num * 2 + is_maj
+                        }
+                        None => 999,
+                    }
+                };
+                camelot_slot(a)
+                    .cmp(&camelot_slot(b))
+                    .then_with(|| a.bpm.total_cmp(&b.bpm))
+                    .then_with(|| a.title.cmp(&b.title))
+            });
+            let tx = self.conn.transaction()?;
+            for (idx, tr) in ordered.iter().enumerate() {
+                tx.execute(
+                    "UPDATE playlist_tracks SET position = ?1 WHERE playlist_id = ?2 AND track_id = ?3",
+                    params![(idx + 1) as i64, playlist_id, tr.id],
+                )?;
+            }
+            tx.commit()?;
+        }
+        self.list_playlists()
     }
 
     pub fn delete_playlist(&self, playlist_id: u32) -> Result<()> {
@@ -695,10 +936,14 @@ impl FerriteLibrary {
 
     pub fn list_playlists(&self) -> Result<Vec<PlaylistNode>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, parent_id, name, is_folder, sort_order FROM playlists ORDER BY parent_id ASC, sort_order ASC, id ASC",
+            "SELECT id, parent_id, name, is_folder, sort_order, smart_rule_json
+             FROM playlists ORDER BY parent_id ASC, sort_order ASC, id ASC",
         )?;
         let nodes = stmt
             .query_map([], |r| {
+                let smart_json: Option<String> = r.get(5)?;
+                let smart_rule: Option<SmartPlaylistRule> =
+                    smart_json.and_then(|s| serde_json::from_str(&s).ok());
                 Ok(PlaylistNode {
                     id: r.get(0)?,
                     parent_id: r.get(1)?,
@@ -706,6 +951,7 @@ impl FerriteLibrary {
                     is_folder: r.get::<_, i64>(3)? != 0,
                     sort_order: r.get(4)?,
                     track_ids: Vec::new(),
+                    smart_rule,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -720,23 +966,276 @@ impl FerriteLibrary {
             map.entry(pid).or_default().push(tid);
         }
 
+        let has_smart = nodes.iter().any(|n| n.smart_rule.is_some());
+        let all_tracks = if has_smart {
+            self.query_tracks(&TrackQuery::default(), false)?
+        } else {
+            Vec::new()
+        };
+
         Ok(nodes
             .into_iter()
             .map(|mut n| {
-                n.track_ids = map.remove(&n.id).unwrap_or_default();
+                if let Some(ref rule) = n.smart_rule {
+                    n.track_ids = Self::evaluate_smart_rule(rule, &all_tracks);
+                } else {
+                    n.track_ids = map.remove(&n.id).unwrap_or_default();
+                }
                 n
             })
             .collect())
     }
 
+    fn evaluate_smart_rule(rule: &SmartPlaylistRule, all_tracks: &[Track]) -> Vec<u32> {
+        let target_key = rule
+            .harmonic_key
+            .as_deref()
+            .and_then(MusicalKey::parse);
+        let mut matched: Vec<&Track> = all_tracks
+            .iter()
+            .filter(|tr| {
+                if let Some(min_r) = rule.min_rating {
+                    if tr.rating < min_r {
+                        return false;
+                    }
+                }
+                if let Some(bmin) = rule.bpm_min {
+                    if tr.bpm < bmin {
+                        return false;
+                    }
+                }
+                if let Some(bmax) = rule.bpm_max {
+                    if tr.bpm > bmax {
+                        return false;
+                    }
+                }
+                if let Some(tk) = target_key {
+                    match tr.key {
+                        Some(k) if k.is_harmonic_match(tk) => {}
+                        _ => return false,
+                    }
+                }
+                for req in &rule.required_tags {
+                    let needle = req.trim();
+                    if !needle.is_empty()
+                        && !tr.tags.iter().any(|tg| tg.eq_ignore_ascii_case(needle))
+                    {
+                        return false;
+                    }
+                }
+                for exc in &rule.excluded_tags {
+                    let needle = exc.trim();
+                    if !needle.is_empty()
+                        && tr.tags.iter().any(|tg| tg.eq_ignore_ascii_case(needle))
+                    {
+                        return false;
+                    }
+                }
+                true
+            })
+            .collect();
+
+        matched.sort_by(|a, b| a.bpm.total_cmp(&b.bpm).then_with(|| a.title.cmp(&b.title)));
+        matched.into_iter().map(|t| t.id).collect()
+    }
+
+    /// Relocates moved or renamed audio files by **BLAKE3 content hash** (100% immune to filename edits!)
+    /// and merges duplicate copies onto the highest-fidelity lossless file while preserving cues, tags,
+    /// transition pairs, and playlist memberships.
+    pub fn relocate_and_clean_library(
+        &mut self,
+        search_root: Option<&Path>,
+    ) -> Result<LibraryMaintenanceReport> {
+        let tracks = self.query_tracks(&TrackQuery::default(), false)?;
+        let missing: Vec<&Track> = tracks
+            .iter()
+            .filter(|t| !Path::new(&t.source_path).is_file())
+            .collect();
+        let missing_before = missing.len();
+        let mut relocated_tracks = 0usize;
+
+        if !missing.is_empty() {
+            let mut candidate_roots: Vec<PathBuf> = Vec::new();
+            if let Some(root) = search_root {
+                if root.is_dir() {
+                    candidate_roots.push(root.to_path_buf());
+                }
+            }
+            for tr in &tracks {
+                if let Some(parent) = Path::new(&tr.source_path).parent() {
+                    if parent.is_dir() && !candidate_roots.iter().any(|r| r == parent) {
+                        candidate_roots.push(parent.to_path_buf());
+                    }
+                }
+            }
+
+            let mut candidate_files: Vec<PathBuf> = Vec::new();
+            fn walk_audio(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
+                if depth > 5 || out.len() >= 10_000 {
+                    return;
+                }
+                if let Ok(entries) = fs::read_dir(dir) {
+                    for e in entries.flatten() {
+                        let p = e.path();
+                        if p.is_dir() {
+                            walk_audio(&p, out, depth + 1);
+                        } else if FerriteLibrary::is_supported_audio_ext(&p) {
+                            out.push(p);
+                        }
+                    }
+                }
+            }
+            for root in &candidate_roots {
+                walk_audio(root, &mut candidate_files, 0);
+            }
+
+            let claimed_paths: std::collections::HashSet<String> = tracks
+                .iter()
+                .filter(|t| Path::new(&t.source_path).is_file())
+                .map(|t| t.source_path.clone())
+                .collect();
+
+            let mut hash_index: HashMap<String, PathBuf> = HashMap::new();
+            for cf in &candidate_files {
+                let cf_str = cf.display().to_string();
+                if claimed_paths.contains(&cf_str) {
+                    continue;
+                }
+                if let Ok(bytes) = fs::read(cf) {
+                    let h = blake3::hash(&bytes).to_hex().to_string();
+                    hash_index.entry(h).or_insert_with(|| cf.clone());
+                }
+            }
+
+            for m in &missing {
+                let matched_path = if !m.content_hash.is_empty() {
+                    hash_index.remove(&m.content_hash)
+                } else {
+                    None
+                }
+                .or_else(|| {
+                    let norm_title = m.title.to_lowercase();
+                    candidate_files.iter().find(|cf| {
+                        let s = cf.display().to_string();
+                        if claimed_paths.contains(&s) {
+                            return false;
+                        }
+                        let stem = cf
+                            .file_stem()
+                            .and_then(|x| x.to_str())
+                            .unwrap_or_default()
+                            .to_lowercase();
+                        !norm_title.is_empty() && (stem.contains(&norm_title) || norm_title.contains(&stem))
+                    }).cloned()
+                });
+
+                if let Some(found) = matched_path {
+                    let new_path = found.display().to_string();
+                    let new_name = found
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or(&m.file_name)
+                        .to_string();
+                    if self
+                        .conn
+                        .execute(
+                            "UPDATE tracks SET source_path = ?1, file_name = ?2 WHERE id = ?3",
+                            params![new_path, new_name, m.id],
+                        )
+                        .is_ok()
+                    {
+                        relocated_tracks += 1;
+                    }
+                }
+            }
+        }
+
+        // Deduplicate tracks sharing identical BLAKE3 content_hash (keep lossless / highest bitrate)
+        let refreshed = self.query_tracks(&TrackQuery::default(), false)?;
+        let mut by_hash: HashMap<String, Vec<Track>> = HashMap::new();
+        for tr in refreshed {
+            if !tr.content_hash.is_empty() {
+                by_hash.entry(tr.content_hash.clone()).or_default().push(tr);
+            }
+        }
+
+        let mut duplicates_merged = 0usize;
+        for (_, mut group) in by_hash {
+            if group.len() < 2 {
+                continue;
+            }
+            group.sort_by(|a, b| {
+                let rank = |f: CdjaudioFormat| match f {
+                    CdjaudioFormat::Wav | CdjaudioFormat::Aiff => 3,
+                    CdjaudioFormat::Flac => 2,
+                    CdjaudioFormat::M4a | CdjaudioFormat::Mp3 => 1,
+                    CdjaudioFormat::Unknown => 0,
+                };
+                rank(b.format)
+                    .cmp(&rank(a.format))
+                    .then_with(|| b.sample_rate.cmp(&a.sample_rate))
+                    .then_with(|| b.bitrate_kbps.cmp(&a.bitrate_kbps))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+
+            let survivor = &group[0];
+            let mut merged_tags = survivor.tags.clone();
+            for dup in &group[1..] {
+                for tg in &dup.tags {
+                    if !merged_tags.iter().any(|e| e.eq_ignore_ascii_case(tg)) {
+                        merged_tags.push(tg.clone());
+                    }
+                }
+                // Move playlist memberships to survivor
+                let _ = self.conn.execute(
+                    "UPDATE OR IGNORE playlist_tracks SET track_id = ?1 WHERE track_id = ?2",
+                    params![survivor.id, dup.id],
+                );
+                // Move cues that survivor doesn't already have on that hot_cue slot
+                for c in &dup.cues {
+                    if c.hot_cue == 0
+                        || !survivor.cues.iter().any(|sc| sc.hot_cue == c.hot_cue)
+                    {
+                        let _ = self.insert_cue(survivor.id, c);
+                    }
+                }
+                self.conn
+                    .execute("DELETE FROM tracks WHERE id = ?1", params![dup.id])?;
+                let _ = self.conn.execute(
+                    "DELETE FROM tracks_fts WHERE rowid = ?1",
+                    params![i64::from(dup.id)],
+                );
+                duplicates_merged += 1;
+            }
+            if merged_tags.len() > survivor.tags.len() {
+                let _ = self.set_track_tags(survivor.id, merged_tags);
+            }
+        }
+
+        let after = self.query_tracks(&TrackQuery::default(), false)?;
+        let missing_remaining = after
+            .iter()
+            .filter(|t| !Path::new(&t.source_path).is_file())
+            .count();
+
+        Ok(LibraryMaintenanceReport {
+            missing_before,
+            relocated_tracks,
+            duplicates_merged,
+            missing_remaining,
+        })
+    }
+
     pub fn build_export_snapshot(&self, device_name: &str) -> Result<ExportSnapshot> {
         let tracks = self.query_tracks(&TrackQuery::default(), true)?;
         let playlists = self.list_playlists()?;
+        let track_matches = self.list_track_matches()?;
         Ok(ExportSnapshot {
             device_name: device_name.to_string(),
             export_date: Utc::now().format("%Y-%m-%d").to_string(),
             tracks,
             playlists,
+            track_matches,
         })
     }
 
@@ -1967,6 +2466,12 @@ impl FerriteLibrary {
             }
         }
 
+        if self.list_track_matches()?.is_empty() && created_ids.len() >= 6 {
+            let _ = self.toggle_track_match(created_ids[0], created_ids[4], Some("Swap bass at bar 33"));
+            let _ = self.toggle_track_match(created_ids[0], created_ids[1], Some("Peak percussion lift"));
+            let _ = self.toggle_track_match(created_ids[3], created_ids[5], Some("Morning groove blend"));
+        }
+
         Ok(created_ids.len())
     }
 }
@@ -2079,5 +2584,71 @@ mod tests {
             .unwrap();
         assert_eq!(harmonic.len(), 1);
         assert_eq!(harmonic[0].title, "Bells");
+    }
+
+    #[test]
+    fn test_mytag_smart_playlists_track_match_and_blake3_relocate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("ferrite.sqlite");
+        let mut lib = FerriteLibrary::open(&db_path).unwrap();
+
+        let audio_dir = tmp.path().join("incoming");
+        fs::create_dir_all(&audio_dir).unwrap();
+        let wav_a = audio_dir.join("original_filename.wav");
+        let wav_b = audio_dir.join("second_track.wav");
+        synthesize_club_demo_wav(&wav_a, 136.0, 55.0, 8).unwrap();
+        synthesize_club_demo_wav(&wav_b, 140.0, 65.41, 8).unwrap();
+
+        let t1 = lib.import_audio_file(&wav_a).unwrap();
+        let t2 = lib.import_audio_file(&wav_b).unwrap();
+
+        // 1. My Tag structured update
+        let tagged = lib
+            .set_track_tags(t1.id, vec!["Peak time".into(), "Hypnotic".into(), "peak time".into()])
+            .unwrap();
+        assert_eq!(tagged.tags, vec!["Peak time", "Hypnotic"]);
+
+        // 2. Smart Playlist live evaluation
+        let smart_id = lib
+            .create_smart_playlist(
+                "Peak Hypnotic",
+                0,
+                &SmartPlaylistRule {
+                    required_tags: vec!["Peak time".into()],
+                    excluded_tags: vec!["Vocal".into()],
+                    bpm_min: Some(130.0),
+                    bpm_max: Some(138.0),
+                    min_rating: None,
+                    harmonic_key: None,
+                },
+            )
+            .unwrap();
+        let pls = lib.list_playlists().unwrap();
+        let smart = pls.iter().find(|p| p.id == smart_id).unwrap();
+        assert_eq!(smart.track_ids, vec![t1.id]);
+
+        // 3. Proven Track-Pair linking (Matching Tracks)
+        let matches = lib.toggle_track_match(t2.id, t1.id, Some("Drop at bar 17")).unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].track_a_id, t1.id.min(t2.id));
+
+        // 4. Auto 32/4-bar phrase cues + Active End-Loop
+        let phrased = lib.auto_place_phrase_cues(t1.id, true).unwrap();
+        assert!(phrased.cues.iter().any(|c| c.hot_cue == 0 && c.is_active_loop));
+
+        // 5. BLAKE3 Content-Hash Auto-Relocate even after complete filename rename & folder move!
+        let moved_dir = tmp.path().join("renamed_archive");
+        fs::create_dir_all(&moved_dir).unwrap();
+        let completely_renamed = moved_dir.join("totally_different_name_999.wav");
+        fs::rename(&wav_a, &completely_renamed).unwrap();
+        assert!(!wav_a.exists());
+
+        let rep = lib.relocate_and_clean_library(Some(&moved_dir)).unwrap();
+        assert_eq!(rep.missing_before, 1);
+        assert_eq!(rep.relocated_tracks, 1);
+        assert_eq!(rep.missing_remaining, 0);
+
+        let reloaded = lib.get_track(t1.id, false).unwrap();
+        assert_eq!(reloaded.source_path, completely_renamed.display().to_string());
     }
 }

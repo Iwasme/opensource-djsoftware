@@ -360,6 +360,8 @@ pub fn compile_onelibrary_db(
         (9, 145, "SEARCH", 1),
         (10, 144, "FOLDER", 1),
         (11, 149, "HISTORY", 1),
+        (12, 146, "MY TAG", 1),
+        (13, 147, "MATCHING", 1),
     ];
     for &(id, kind, name, vis) in default_menus {
         tx.execute(
@@ -630,6 +632,27 @@ pub fn compile_onelibrary_db(
         }
     }
 
+    // 7. Proven Track-Pair Links (`recommendedLike` = CDJ / XDJ-AZ / CDJ-3000X Matching Tracks)
+    let exported_ids: std::collections::HashSet<u32> =
+        snapshot.tracks.iter().map(|t| t.id).collect();
+    for pair in &snapshot.track_matches {
+        if pair.track_a_id != pair.track_b_id
+            && exported_ids.contains(&pair.track_a_id)
+            && exported_ids.contains(&pair.track_b_id)
+        {
+            for (c1, c2) in [
+                (pair.track_a_id, pair.track_b_id),
+                (pair.track_b_id, pair.track_a_id),
+            ] {
+                tx.execute(
+                    "INSERT INTO recommendedLike (content_id_1, content_id_2, rating, createdDate)
+                     VALUES (?1, ?2, 1, 20261225)",
+                    params![i64::from(c1), i64::from(c2)],
+                )?;
+            }
+        }
+    }
+
     tx.commit()?;
     Ok(())
 }
@@ -786,7 +809,9 @@ mod tests {
                 is_folder: false,
                 sort_order: 1,
                 track_ids: vec![1],
+                smart_rule: None,
             }],
+            track_matches: vec![],
         };
 
         compile_onelibrary_db(&db_path, &snap, &BTreeMap::new()).expect("compile OneLibrary");

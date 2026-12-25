@@ -441,8 +441,34 @@ impl Track {
     }
 }
 
-/// Hierarchical playlist or folder node.
+/// Dynamic rule specification for a Smart Playlist (auto-evaluated locally & baked onto CDJ USBs).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SmartPlaylistRule {
+    #[serde(default)]
+    pub required_tags: Vec<String>,
+    #[serde(default)]
+    pub excluded_tags: Vec<String>,
+    #[serde(default)]
+    pub bpm_min: Option<f64>,
+    #[serde(default)]
+    pub bpm_max: Option<f64>,
+    #[serde(default)]
+    pub min_rating: Option<u8>,
+    #[serde(default)]
+    pub harmonic_key: Option<String>,
+}
+
+/// Verified DJ transition pair ("Matching Tracks" on CDJ / XDJ / OneLibrary `recommendedLike`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackMatch {
+    pub track_a_id: u32,
+    pub track_b_id: u32,
+    #[serde(default)]
+    pub note: String,
+}
+
+/// Hierarchical playlist, folder, or smart playlist node.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlaylistNode {
     pub id: u32,
     pub parent_id: u32, // 0 = root
@@ -451,6 +477,9 @@ pub struct PlaylistNode {
     pub sort_order: u32,
     /// Ordered list of track IDs (empty if `is_folder == true`).
     pub track_ids: Vec<u32>,
+    /// Present if this node is a live Smart Playlist.
+    #[serde(default)]
+    pub smart_rule: Option<SmartPlaylistRule>,
 }
 
 /// Complete snapshot of a DJ library ready for dual-format USB compilation.
@@ -460,4 +489,6 @@ pub struct ExportSnapshot {
     pub export_date: String,
     pub tracks: Vec<Track>,
     pub playlists: Vec<PlaylistNode>,
+    #[serde(default)]
+    pub track_matches: Vec<TrackMatch>,
 }

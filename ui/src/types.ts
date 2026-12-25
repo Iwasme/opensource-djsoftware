@@ -75,6 +75,28 @@ export interface Track {
   tags: string[];
 }
 
+export interface SmartPlaylistRule {
+  required_tags: string[];
+  excluded_tags: string[];
+  bpm_min: number | null;
+  bpm_max: number | null;
+  min_rating: number | null;
+  harmonic_key: string | null;
+}
+
+export interface TrackMatch {
+  track_a_id: number;
+  track_b_id: number;
+  note: string;
+}
+
+export interface LibraryMaintenanceReport {
+  missing_before: number;
+  relocated_tracks: number;
+  duplicates_merged: number;
+  missing_remaining: number;
+}
+
 export interface PlaylistNode {
   id: number;
   parent_id: number;
@@ -82,6 +104,7 @@ export interface PlaylistNode {
   is_folder: boolean;
   sort_order: number;
   track_ids: number[];
+  smart_rule?: SmartPlaylistRule | null;
 }
 
 export interface UsbVolumeCandidate {
@@ -102,6 +125,7 @@ export interface BootstrapPayload {
   stats: LibraryStats;
   tracks: Track[];
   playlists: PlaylistNode[];
+  track_matches: TrackMatch[];
   usb_volumes: UsbVolumeCandidate[];
   active_track: Track | null;
 }

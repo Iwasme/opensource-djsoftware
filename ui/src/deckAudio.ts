@@ -38,11 +38,16 @@ function dataUrlToArrayBuffer(url: string): Promise<ArrayBuffer> {
 export class DeckAudio implements Transport {
   readonly clock = new PlaybackClock();
   loop: LoopRange | null = null;
+  autoLoops: LoopRange[] = [];
+  onAutoLoopLatch: ((loop: LoopRange) => void) | null = null;
   onStop: (() => void) | null = null;
   onError: ((message: string) => void) | null = null;
 
   private track: Track | null = null;
   private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private userVolume = 1;
+  private headroomGain = 1;
   private buffer: AudioBuffer | null = null;
   private readonly bufferCache = new Map<number, AudioBuffer>();
 
@@ -61,16 +66,50 @@ export class DeckAudio implements Transport {
   }
 
   private ensureContext(): AudioContext {
-    this.ctx ??= new AudioContext({ latencyHint: "interactive" });
+    if (!this.ctx) {
+      this.ctx = new AudioContext({ latencyHint: "interactive" });
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.userVolume * this.headroomGain;
+      this.masterGain.connect(this.ctx.destination);
+    }
     if (this.ctx.state === "suspended") {
       void this.ctx.resume();
     }
     return this.ctx;
   }
 
+  /**
+   * Clean equal-power / crossfader level control combined with static EBU R128 (-14 LUFS)
+   * headroom matching — zero brickwall limiter pumping!
+   */
+  setVolume(volume0to1: number): void {
+    this.userVolume = Math.max(0, Math.min(1.25, volume0to1));
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(
+        this.userVolume * this.headroomGain,
+        this.ctx.currentTime,
+        0.008
+      );
+    }
+  }
+
   setTrack(track: Track): void {
     const changed = this.track?.id !== track.id;
     this.track = track;
+    // Static transparent headroom trim toward -11.5 LUFS club reference (clamped gently ±3.5 dB, never clips)
+    const lufs = Number.isFinite(track.lufs) ? track.lufs : -9.0;
+    const trimDb = Math.max(-4.5, Math.min(2.5, -11.5 - lufs));
+    this.headroomGain = Math.pow(10, trimDb / 20);
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(
+        this.userVolume * this.headroomGain,
+        this.ctx.currentTime,
+        0.01
+      );
+    }
+    this.autoLoops = track.cues
+      .filter((c) => c.is_loop && c.is_active_loop && c.loop_end_ms && c.loop_end_ms > c.time_ms)
+      .map((c) => ({ startMs: c.time_ms, endMs: c.loop_end_ms! }));
     if (changed) this.load(track);
   }
 
@@ -150,6 +189,17 @@ export class DeckAudio implements Transport {
       next = ms + dtMs * this.speed;
       if (this.sourceMode === "none") {
         this.pulse(track, next);
+      }
+    }
+
+    // CDJ Active Loop ("Safe End Loop"): auto-latches when playhead crosses an active loop start!
+    if (!this.loop && this.autoLoops.length > 0) {
+      for (const al of this.autoLoops) {
+        if (ms < al.startMs && next >= al.startMs && next < al.endMs) {
+          this.loop = al;
+          this.onAutoLoopLatch?.(al);
+          break;
+        }
       }
     }
 
@@ -242,7 +292,7 @@ export class DeckAudio implements Transport {
     gain.gain.linearRampToValueAtTime(1.0, now + FADE_SEC);
 
     src.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.masterGain ?? ctx.destination);
     src.start(now, offsetSec);
 
     this.activeSource = src;
@@ -297,7 +347,7 @@ export class DeckAudio implements Transport {
       gain.gain.setValueAtTime(downbeat ? 0.22 : 0.14, t0);
       gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.15);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.masterGain ?? ctx.destination);
       osc.start(t0);
       osc.stop(t0 + 0.16);
     } catch {

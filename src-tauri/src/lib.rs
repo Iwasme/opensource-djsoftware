@@ -5,12 +5,13 @@ use std::sync::Mutex;
 
 use base64::Engine;
 use ferrite_library::{
-    FerriteLibrary, LibraryStats, TrackQuery, UsbVolumeCandidate, detect_usb_volumes,
+    FerriteLibrary, LibraryMaintenanceReport, LibraryStats, TrackQuery, UsbVolumeCandidate,
+    detect_usb_volumes,
 };
 use ferrite_sync::{
     UsbExportOptions, UsbExportReport, UsbHealthReport, export_to_usb, inspect_usb_health,
 };
-use ferrite_types::{CuePoint, PlaylistNode, Track, TrackColor};
+use ferrite_types::{CuePoint, PlaylistNode, SmartPlaylistRule, Track, TrackColor, TrackMatch};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -24,6 +25,7 @@ pub struct BootstrapPayload {
     pub stats: LibraryStats,
     pub tracks: Vec<Track>,
     pub playlists: Vec<PlaylistNode>,
+    pub track_matches: Vec<TrackMatch>,
     pub usb_volumes: Vec<UsbVolumeCandidate>,
     pub active_track: Option<Track>,
 }
@@ -49,12 +51,14 @@ fn bootstrap_studio(state: State<'_, AppState>) -> Result<BootstrapPayload, Stri
         None
     };
     let playlists = lib.list_playlists().map_err(map_err)?;
+    let track_matches = lib.list_track_matches().map_err(map_err)?;
     let usb_volumes = detect_usb_volumes(&state.virtual_usb_dir);
 
     Ok(BootstrapPayload {
         stats,
         tracks,
         playlists,
+        track_matches,
         usb_volumes,
         active_track,
     })
@@ -146,6 +150,8 @@ pub struct SetCueInput {
     pub comment: String,
     pub color_id: u8,
     pub loop_beats: u16,
+    #[serde(default)]
+    pub is_active_loop: bool,
 }
 
 #[tauri::command]
@@ -156,7 +162,7 @@ fn set_cue_point_cmd(state: State<'_, AppState>, input: SetCueInput) -> Result<T
         id: 0,
         hot_cue: input.hot_cue,
         is_loop,
-        is_active_loop: false,
+        is_active_loop: is_loop && input.is_active_loop,
         time_ms: input.time_ms,
         loop_end_ms: input.loop_end_ms,
         comment: input.comment,
@@ -190,6 +196,92 @@ fn create_crate_cmd(
     lib.create_playlist(&name, parent_id, is_folder)
         .map_err(map_err)?;
     lib.list_playlists().map_err(map_err)
+}
+
+#[tauri::command]
+fn create_smart_crate_cmd(
+    state: State<'_, AppState>,
+    name: String,
+    parent_id: u32,
+    rule: SmartPlaylistRule,
+) -> Result<Vec<PlaylistNode>, String> {
+    let lib = state.library.lock().map_err(map_err)?;
+    lib.create_smart_playlist(&name, parent_id, &rule)
+        .map_err(map_err)?;
+    lib.list_playlists().map_err(map_err)
+}
+
+#[tauri::command]
+fn sort_playlist_key_bpm_cmd(
+    state: State<'_, AppState>,
+    playlist_id: u32,
+) -> Result<Vec<PlaylistNode>, String> {
+    let mut lib = state.library.lock().map_err(map_err)?;
+    lib.sort_playlist_by_key_bpm(playlist_id).map_err(map_err)
+}
+
+#[tauri::command]
+fn set_track_tags_cmd(
+    state: State<'_, AppState>,
+    track_id: u32,
+    tags: Vec<String>,
+) -> Result<Track, String> {
+    let lib = state.library.lock().map_err(map_err)?;
+    lib.set_track_tags(track_id, tags).map_err(map_err)
+}
+
+#[tauri::command]
+fn toggle_track_match_cmd(
+    state: State<'_, AppState>,
+    track_a_id: u32,
+    track_b_id: u32,
+    note: Option<String>,
+) -> Result<Vec<TrackMatch>, String> {
+    let lib = state.library.lock().map_err(map_err)?;
+    lib.toggle_track_match(track_a_id, track_b_id, note.as_deref())
+        .map_err(map_err)
+}
+
+#[tauri::command]
+fn auto_phrase_cues_cmd(
+    state: State<'_, AppState>,
+    track_id: u32,
+    include_active_end_loop: bool,
+) -> Result<Track, String> {
+    let lib = state.library.lock().map_err(map_err)?;
+    lib.auto_place_phrase_cues(track_id, include_active_end_loop)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+fn maintain_library_cmd(
+    state: State<'_, AppState>,
+    search_folder: Option<String>,
+    pick_folder: bool,
+) -> Result<LibraryMaintenanceReport, String> {
+    let folder_path = if pick_folder {
+        let out = std::process::Command::new("osascript")
+            .args([
+                "-e",
+                "POSIX path of (choose folder with prompt \"Choose folder to scan for moved or renamed songs:\")",
+            ])
+            .output()
+            .map_err(map_err)?;
+        if !out.status.success() {
+            None
+        } else {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if s.is_empty() { None } else { Some(PathBuf::from(s)) }
+        }
+    } else {
+        search_folder
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| PathBuf::from(s.trim()))
+    };
+
+    let mut lib = state.library.lock().map_err(map_err)?;
+    lib.relocate_and_clean_library(folder_path.as_deref())
+        .map_err(map_err)
 }
 
 #[tauri::command]
@@ -579,6 +671,12 @@ pub fn run() {
             set_cue_point_cmd,
             delete_cue_point_cmd,
             create_crate_cmd,
+            create_smart_crate_cmd,
+            sort_playlist_key_bpm_cmd,
+            set_track_tags_cmd,
+            toggle_track_match_cmd,
+            auto_phrase_cues_cmd,
+            maintain_library_cmd,
             delete_crate_cmd,
             add_track_to_crate_cmd,
             remove_track_from_crate_cmd,

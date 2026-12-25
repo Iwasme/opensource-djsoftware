@@ -3,11 +3,13 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { motion, MotionConfig } from "motion/react";
 import { toast } from "sonner";
 import {
+  ArrowUpDown,
   ChevronRight,
   Disc3,
   Folder,
   GripVertical,
   HardDrive,
+  Link2,
   ListMusic,
   Moon,
   MoreHorizontal,
@@ -18,9 +20,11 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Star,
   Sun,
+  Tag,
   Upload,
   X,
 } from "lucide-react";
@@ -60,6 +64,7 @@ import {
   type PlaylistNode,
   type Track,
   type TrackColorName,
+  type TrackMatch,
   type UsbExportReport,
   type UsbHealthReport,
   type UsbVolumeCandidate,
@@ -77,6 +82,16 @@ const HOT_CUE_COLORS: TrackColorName[] = [
   "Yellow",
 ];
 const HOT_CUE_PADS = [1, 2, 3, 4, 5, 6, 7, 8];
+
+/** Structured CDJ `My Tag` banks — plain-English categories DJs actually filter by in the booth. */
+const MY_TAG_GROUPS: { group: string; tags: string[] }[] = [
+  { group: "Moment", tags: ["Warmup", "Peak", "Closing", "Sunrise"] },
+  { group: "Feel", tags: ["Hypnotic", "Groovy", "Driving", "Deep"] },
+  { group: "Elements", tags: ["Vocal", "Acid", "Percussive", "Sub-Heavy"] },
+];
+const QUICK_MENU_TAGS = ["Warmup", "Peak", "Closing", "Hypnotic", "Vocal", "Acid"];
+
+type SortColumn = "default" | "title" | "artist" | "bpm" | "key" | "duration";
 
 function formatTimecode(ms: number): string {
   const clamped = Math.max(0, Math.floor(ms));
@@ -96,6 +111,13 @@ function formatDurationShort(secs: number): string {
 
 function needsCdjConversion(track: Track): boolean {
   return track.sample_rate > 48000 || (track.bit_depth !== 16 && track.bit_depth !== 24);
+}
+
+function camelotWheelRank(keyId?: number | null): number {
+  if (!keyId) return 999;
+  const num = ((keyId - 1) % 12) + 1;
+  const maj = keyId > 12 ? 1 : 0;
+  return num * 2 + maj;
 }
 
 /** Flush hardware key inside a `.keywell`. `pressed` latches it down and illuminates it. */
@@ -194,26 +216,50 @@ export const App: React.FC = () => {
   const [isDark, setIsDark] = useState(true);
   const [tracks, setTracks] = useState<Track[]>([]);
   const [playlists, setPlaylists] = useState<PlaylistNode[]>([]);
+  const [trackMatches, setTrackMatches] = useState<TrackMatch[]>([]);
   const [usbVolumes, setUsbVolumes] = useState<UsbVolumeCandidate[]>([]);
   const [activeTrack, setActiveTrack] = useState<Track | null>(null);
 
+  // Navigation & additive filters
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<number | null>(null);
   const [collapsedFolders, setCollapsedFolders] = useState<Record<number, boolean>>({});
   const [harmonicOnly, setHarmonicOnly] = useState(false);
+  const [pairedOrRelatedOnly, setPairedOrRelatedOnly] = useState(false);
+  const [includedFilterTags, setIncludedFilterTags] = useState<string[]>([]);
+  const [excludedFilterTags, setExcludedFilterTags] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [sortCol, setSortCol] = useState<SortColumn>("default");
+  const [sortAsc, setSortAsc] = useState(true);
 
-  // Live playhead stays outside React state so playback runs at 120fps with zero re-renders.
+  // Deck A (primary 120fps imperative playhead)
   const [deck] = useState(() => new DeckAudio());
   const [isPlaying, setIsPlaying] = useState(false);
   const [pitchPct, setPitchPct] = useState(0);
   const [quantizeSnap, setQuantizeSnap] = useState(true);
   const [activeLoop, setActiveLoop] = useState<LoopRange | null>(null);
 
+  // Deck B (free controller-free 2-Deck Transition Tester — hidden until opened)
+  const [deckB] = useState(() => new DeckAudio());
+  const [showBlendDeck, setShowBlendDeck] = useState(false);
+  const [blendTrack, setBlendTrack] = useState<Track | null>(null);
+  const [isPlayingB, setIsPlayingB] = useState(false);
+  const [pitchPctB, setPitchPctB] = useState(0);
+  const [crossfader, setCrossfader] = useState(0.5); // 0 = Deck A, 0.5 = Both, 1 = Deck B
+
+  // Dialogs & Popovers
   const [showUsbDialog, setShowUsbDialog] = useState(false);
   const [showImportDialog, setShowImportDialog] = useState(false);
   const [cratePopoverOpen, setCratePopoverOpen] = useState(false);
+  const [newCrateMode, setNewCrateMode] = useState<"playlist" | "smart" | "folder">("playlist");
   const [newCrateName, setNewCrateName] = useState("");
+  const [smartReqTags, setSmartReqTags] = useState<string[]>([]);
+  const [smartBpmMin, setSmartBpmMin] = useState("");
+  const [smartBpmMax, setSmartBpmMax] = useState("");
+  const [smartMinRating, setSmartMinRating] = useState(0);
 
+  const [customTagInput, setCustomTagInput] = useState("");
+
+  // USB export & health state
   const [usbTarget, setUsbTarget] = useState<UsbVolumeCandidate | null>(null);
   const [convertForOlderPlayers, setConvertForOlderPlayers] = useState(true);
   const [usbBusy, setUsbBusy] = useState(false);
@@ -221,19 +267,19 @@ export const App: React.FC = () => {
   const [exportReport, setExportReport] = useState<UsbExportReport | null>(null);
   const [healthReport, setHealthReport] = useState<UsbHealthReport | null>(null);
 
+  // Import & library maintenance state
   const [importAudioInput, setImportAudioInput] = useState("");
   const [importXmlInput, setImportXmlInput] = useState("");
   const [analyzingStatus, setAnalyzingStatus] = useState<string | null>(null);
   const [appleSyncBusy, setAppleSyncBusy] = useState(false);
+  const [maintainBusy, setMaintainBusy] = useState(false);
 
-  // External Finder / OS file drag-and-drop state
+  // Drag-and-drop state
   const [isExternalFileDrag, setIsExternalFileDrag] = useState(false);
-
-  // Internal 120fps pointer-driven Song -> Playlist / Deck drag-and-drop state
   const [draggedTrack, setDraggedTrack] = useState<Track | null>(null);
   const [hoverDropPlaylistId, setHoverDropPlaylistId] = useState<number | null>(null);
   const [hoverDropPlaylistName, setHoverDropPlaylistName] = useState<string | null>(null);
-  const [hoverDropDeck, setHoverDropDeck] = useState(false);
+  const [hoverDropDeck, setHoverDropDeck] = useState<"A" | "B" | null>(null);
   const dragChipRef = useRef<HTMLDivElement>(null);
   const suppressNextRowClickRef = useRef(false);
 
@@ -241,7 +287,14 @@ export const App: React.FC = () => {
   const audioFilePickerRef = useRef<HTMLInputElement>(null);
   const timecodeRef = useRef<HTMLSpanElement>(null);
   const remainingRef = useRef<HTMLSpanElement>(null);
+  const nextCueBarsRef = useRef<HTMLSpanElement>(null);
+  const nextCueNameRef = useRef<HTMLSpanElement>(null);
+  const timecodeBRef = useRef<HTMLSpanElement>(null);
+  const activeTrackRef = useRef<Track | null>(null);
+  activeTrackRef.current = activeTrack;
+
   const deckRequestRef = useRef(0);
+  const deckBRequestRef = useRef(0);
   const selectedPlaylistIdRef = useRef<number | null>(null);
   selectedPlaylistIdRef.current = selectedPlaylistId;
 
@@ -261,6 +314,7 @@ export const App: React.FC = () => {
     const fresh = await FerriteApi.bootstrap();
     setTracks(fresh.tracks);
     setPlaylists(fresh.playlists);
+    setTrackMatches(fresh.track_matches ?? []);
     setUsbVolumes(fresh.usb_volumes);
     if (loadFirstTrack && fresh.tracks[0]) {
       const full = await FerriteApi.loadDeckTrack(fresh.tracks[0].id);
@@ -274,6 +328,7 @@ export const App: React.FC = () => {
       .then((payload) => {
         setTracks(payload.tracks);
         setPlaylists(payload.playlists);
+        setTrackMatches(payload.track_matches ?? []);
         setUsbVolumes(payload.usb_volumes);
         if (payload.active_track) setActiveTrack(payload.active_track);
       })
@@ -282,26 +337,62 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     deck.onStop = () => setIsPlaying(false);
+    deck.onAutoLoopLatch = (latched) => {
+      setActiveLoop(latched);
+      toast("Safe end loop engaged");
+    };
     deck.onError = (message) => toast.error(message);
-    return () => deck.dispose();
-  }, [deck]);
+
+    deckB.onStop = () => setIsPlayingB(false);
+    deckB.onError = (message) => toast.error(message);
+
+    return () => {
+      deck.dispose();
+      deckB.dispose();
+    };
+  }, [deck, deckB]);
 
   useEffect(() => {
     if (activeTrack) deck.setTrack(activeTrack);
   }, [deck, activeTrack]);
 
   useEffect(() => {
+    if (blendTrack) deckB.setTrack(blendTrack);
+  }, [deckB, blendTrack]);
+
+  useEffect(() => {
     deck.setPitch(pitchPct);
   }, [deck, pitchPct]);
+
+  useEffect(() => {
+    deckB.setPitch(pitchPctB);
+  }, [deckB, pitchPctB]);
 
   useEffect(() => {
     deck.loop = activeLoop;
   }, [deck, activeLoop]);
 
+  // Equal-power crossfader when 2-Deck Transition Tester is open; full gain on Deck A when closed.
+  useEffect(() => {
+    if (!showBlendDeck) {
+      deck.setVolume(1);
+      deckB.pause();
+      setIsPlayingB(false);
+      return;
+    }
+    const angle = crossfader * (Math.PI / 2);
+    deck.setVolume(Math.cos(angle));
+    deckB.setVolume(Math.sin(angle));
+  }, [deck, deckB, showBlendDeck, crossfader]);
+
+  // Imperative 120fps Timecode + CDJ Memory-Cue Bar Countdown (zero React state churn!)
   useEffect(() => {
     const { clock } = deck;
     let shownTime = "";
     let shownRemaining = "";
+    let shownBars = "";
+    let shownCueLabel = "";
+
     return clock.subscribe((ms) => {
       const time = formatTimecode(ms);
       if (time !== shownTime && timecodeRef.current) {
@@ -313,8 +404,64 @@ export const App: React.FC = () => {
         shownRemaining = remaining;
         remainingRef.current.textContent = remaining;
       }
+
+      const tr = activeTrackRef.current;
+      if (tr && tr.cues.length > 0 && tr.bpm > 20) {
+        // Prioritize CDJ Memory Cues (hot_cue === 0) ahead of playhead, fallback to any upcoming marker
+        let nextMem: Track["cues"][number] | null = null;
+        let nextAny: Track["cues"][number] | null = null;
+        for (const c of tr.cues) {
+          if (c.time_ms > ms + 120) {
+            if (c.hot_cue === 0 && (!nextMem || c.time_ms < nextMem.time_ms)) {
+              nextMem = c;
+            }
+            if (!nextAny || c.time_ms < nextAny.time_ms) {
+              nextAny = c;
+            }
+          }
+        }
+        const target = nextMem ?? nextAny;
+        if (target) {
+          const barMs = (60000 / tr.bpm) * 4;
+          const barsLeft = Math.max(0, (target.time_ms - ms) / barMs);
+          const barsTxt =
+            barsLeft >= 10 ? `${Math.round(barsLeft)} bars` : `${barsLeft.toFixed(1)} bars`;
+          const labelTxt =
+            target.comment ||
+            (target.hot_cue > 0 ? `Point ${String.fromCharCode(64 + target.hot_cue)}` : "Bookmark");
+          if (barsTxt !== shownBars && nextCueBarsRef.current) {
+            shownBars = barsTxt;
+            nextCueBarsRef.current.textContent = barsTxt;
+          }
+          if (labelTxt !== shownCueLabel && nextCueNameRef.current) {
+            shownCueLabel = labelTxt;
+            nextCueNameRef.current.textContent = labelTxt;
+          }
+          return;
+        }
+      }
+      if (shownBars !== "—" && nextCueBarsRef.current) {
+        shownBars = "—";
+        nextCueBarsRef.current.textContent = "—";
+      }
+      if (shownCueLabel !== "Next marker" && nextCueNameRef.current) {
+        shownCueLabel = "Next marker";
+        nextCueNameRef.current.textContent = "Next marker";
+      }
     });
   }, [deck]);
+
+  useEffect(() => {
+    const { clock } = deckB;
+    let shown = "";
+    return clock.subscribe((ms) => {
+      const time = formatTimecode(ms);
+      if (time !== shown && timecodeBRef.current) {
+        shown = time;
+        timecodeBRef.current.textContent = time;
+      }
+    });
+  }, [deckB]);
 
   // Native macOS Tauri Webview file/folder drag-and-drop listener
   useEffect(() => {
@@ -363,7 +510,7 @@ export const App: React.FC = () => {
     };
   }, [refreshLibraryState]);
 
-  // Browser HTML5 file drag-and-drop listener (for web preview & dropped File blobs)
+  // Browser HTML5 file drag-and-drop listener
   useEffect(() => {
     let dragDepth = 0;
     const hasFiles = (e: DragEvent) =>
@@ -390,7 +537,6 @@ export const App: React.FC = () => {
       e.preventDefault();
       dragDepth = 0;
       setIsExternalFileDrag(false);
-      // In Tauri runtime, getCurrentWebview().onDragDropEvent handles real filesystem paths directly.
       if (isTauriRuntime()) return;
 
       const files = Array.from(e.dataTransfer?.files ?? []);
@@ -404,9 +550,7 @@ export const App: React.FC = () => {
         const fresh = await FerriteApi.bootstrap();
         setTracks(fresh.tracks);
         setPlaylists(fresh.playlists);
-        if (latest) {
-          setActiveTrack(latest);
-        }
+        if (latest) setActiveTrack(latest);
         toast.success(
           `Analyzed ${files.length} ${files.length === 1 ? "song" : "songs"} (key, BPM & waveform ready)`
         );
@@ -442,6 +586,19 @@ export const App: React.FC = () => {
     deck.seek(activeTrack?.first_beat_ms ?? 0);
   };
 
+  const togglePlayB = () => {
+    if (!blendTrack) return;
+    if (deckB.clock.playing) deckB.pause();
+    else deckB.play();
+    setIsPlayingB(deckB.clock.playing);
+  };
+
+  const returnToStartB = () => {
+    deckB.pause();
+    setIsPlayingB(false);
+    deckB.seek(blendTrack?.first_beat_ms ?? 0);
+  };
+
   const snapToBeatGrid = (rawMs: number): number => {
     if (!quantizeSnap || !activeTrack || activeTrack.bpm <= 20) return Math.round(rawMs);
     const beatMs = 60000 / activeTrack.bpm;
@@ -474,16 +631,83 @@ export const App: React.FC = () => {
     }
   };
 
-  const syncUpdatedTrack = (updated: Track) => {
+  const loadTrackOnBlendDeck = async (trackId: number, autoSyncTempo = true) => {
+    const request = ++deckBRequestRef.current;
+    setShowBlendDeck(true);
+    try {
+      const full = await FerriteApi.loadDeckTrack(trackId);
+      if (request !== deckBRequestRef.current) return;
+      setBlendTrack(full);
+      if (autoSyncTempo && activeTrack && full.bpm > 20) {
+        const targetBpm = activeTrack.bpm * (1 + pitchPct / 100);
+        const neededPct = ((targetBpm / full.bpm) - 1) * 100;
+        if (Math.abs(neededPct) <= 16) {
+          setPitchPctB(Number(neededPct.toFixed(2)));
+        } else {
+          setPitchPctB(0);
+        }
+      }
+    } catch (err) {
+      toast.error(`Unable to load Deck B song: ${String(err)}`);
+    }
+  };
+
+  const handleOpenBlendTester = () => {
+    if (showBlendDeck) {
+      setShowBlendDeck(false);
+      return;
+    }
+    setShowBlendDeck(true);
+    if (!blendTrack) {
+      // Pick the first paired song or harmonically matching song so Deck B is immediately useful!
+      const partnerId = trackMatches
+        .map((m) =>
+          m.track_a_id === activeTrack?.id
+            ? m.track_b_id
+            : m.track_b_id === activeTrack?.id
+              ? m.track_a_id
+              : null
+        )
+        .find((id): id is number => id !== null);
+      const fallback =
+        tracks.find((t) => t.id === partnerId) ??
+        tracks.find(
+          (t) =>
+            t.id !== activeTrack?.id && isHarmonicCamelotMatch(t.key?.id, activeTrack?.key?.id)
+        ) ??
+        tracks.find((t) => t.id !== activeTrack?.id);
+      if (fallback) {
+        void loadTrackOnBlendDeck(fallback.id, true);
+      }
+    }
+  };
+
+  const handleSyncDeckBTempo = () => {
+    if (!activeTrack || !blendTrack || blendTrack.bpm <= 20) return;
+    const masterEffective = activeTrack.bpm * (1 + pitchPct / 100);
+    const needed = ((masterEffective / blendTrack.bpm) - 1) * 100;
+    const clamped = Math.max(-16, Math.min(16, Number(needed.toFixed(2))));
+    setPitchPctB(clamped);
+    toast(`Matched Deck B to ${masterEffective.toFixed(1)} BPM`);
+  };
+
+  const syncUpdatedTrack = async (updated: Track, refreshSmartLists = false) => {
     setActiveTrack((prev) =>
+      prev?.id === updated.id ? { ...updated, waveform: prev.waveform ?? updated.waveform } : prev
+    );
+    setBlendTrack((prev) =>
       prev?.id === updated.id ? { ...updated, waveform: prev.waveform ?? updated.waveform } : prev
     );
     setTracks((prev) =>
       prev.map((t) => (t.id === updated.id ? { ...updated, waveform: t.waveform } : t))
     );
+    if (refreshSmartLists) {
+      const fresh = await FerriteApi.bootstrap();
+      setPlaylists(fresh.playlists);
+    }
   };
 
-  // Pointer-driven 120fps Song Row Drag -> Playlist or Deck
+  // Pointer-driven 120fps Song Row Drag -> Playlist or Deck A / Deck B
   const beginRowPointerDrag = (e: React.PointerEvent<HTMLElement>, tr: Track) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest("button, [role='menuitem']")) return;
@@ -493,7 +717,7 @@ export const App: React.FC = () => {
     let active = false;
     let targetPlId: number | null = null;
     let targetPlName: string | null = null;
-    let overDeck = false;
+    let targetDeck: "A" | "B" | null = null;
 
     const positionChip = (cx: number, cy: number) => {
       if (dragChipRef.current) {
@@ -514,11 +738,13 @@ export const App: React.FC = () => {
 
       const hit = document.elementFromPoint(ev.clientX, ev.clientY);
       const plEl = hit?.closest<HTMLElement>("[data-drop-playlist-id]");
-      const deckEl = hit?.closest<HTMLElement>("[data-drop-deck='true']");
+      const deckBEl = hit?.closest<HTMLElement>("[data-drop-deck='B']");
+      const deckAEl = hit?.closest<HTMLElement>("[data-drop-deck='A']");
 
       const nextPlId = plEl ? Number(plEl.dataset.dropPlaylistId) : null;
       const nextPlName = plEl?.dataset.dropPlaylistName ?? null;
-      const nextDeck = Boolean(deckEl) && nextPlId === null;
+      const nextDeck: "A" | "B" | null =
+        nextPlId !== null ? null : deckBEl ? "B" : deckAEl ? "A" : null;
 
       if (nextPlId !== targetPlId) {
         targetPlId = nextPlId;
@@ -526,8 +752,8 @@ export const App: React.FC = () => {
         setHoverDropPlaylistId(nextPlId);
         setHoverDropPlaylistName(nextPlName);
       }
-      if (nextDeck !== overDeck) {
-        overDeck = nextDeck;
+      if (nextDeck !== targetDeck) {
+        targetDeck = nextDeck;
         setHoverDropDeck(nextDeck);
       }
     };
@@ -541,12 +767,12 @@ export const App: React.FC = () => {
 
       const droppedPlId = targetPlId;
       const droppedPlName = targetPlName;
-      const droppedDeck = overDeck;
+      const droppedDeck = targetDeck;
 
       setDraggedTrack(null);
       setHoverDropPlaylistId(null);
       setHoverDropPlaylistName(null);
-      setHoverDropDeck(false);
+      setHoverDropDeck(null);
 
       setTimeout(() => {
         suppressNextRowClickRef.current = false;
@@ -556,7 +782,9 @@ export const App: React.FC = () => {
         const nextPls = await FerriteApi.addTrackToCrate(droppedPlId, tr.id);
         setPlaylists(nextPls);
         toast.success(`Added “${tr.title}” to ${droppedPlName ?? "playlist"}`);
-      } else if (droppedDeck) {
+      } else if (droppedDeck === "B") {
+        await loadTrackOnBlendDeck(tr.id, true);
+      } else if (droppedDeck === "A") {
         await selectTrackForDeck(tr.id, true);
       }
     };
@@ -573,7 +801,7 @@ export const App: React.FC = () => {
 
     if (clear) {
       if (!existing) return;
-      syncUpdatedTrack(await FerriteApi.deleteCuePoint(activeTrack.id, existing.id));
+      await syncUpdatedTrack(await FerriteApi.deleteCuePoint(activeTrack.id, existing.id));
       toast(`Removed jump point ${letter}`);
       return;
     }
@@ -598,7 +826,7 @@ export const App: React.FC = () => {
       color_id: COLOR_ID_MAP[HOT_CUE_COLORS[padNum - 1]],
       loop_beats: 0,
     });
-    syncUpdatedTrack(updated);
+    await syncUpdatedTrack(updated);
     toast(`Saved jump point ${letter} at ${formatTimecode(snapped)}`);
   };
 
@@ -617,15 +845,92 @@ export const App: React.FC = () => {
       hot_cue: 0,
       time_ms: startMs,
       loop_end_ms: endMs,
-      comment: asFourBeatLoop ? "4-beat" : "",
+      comment: asFourBeatLoop ? "4-beat" : "Marker",
       color_id: asFourBeatLoop ? COLOR_ID_MAP.Orange : COLOR_ID_MAP.Aqua,
       loop_beats: asFourBeatLoop ? 4 : 0,
     });
-    syncUpdatedTrack(updated);
+    await syncUpdatedTrack(updated);
     toast(
       asFourBeatLoop
         ? `Looping 4 beats from ${formatTimecode(startMs)}`
-        : `Saved bookmark at ${formatTimecode(startMs)}`
+        : `Saved CDJ bookmark at ${formatTimecode(startMs)}`
+    );
+  };
+
+  const hasSafeEndLoop = useMemo(
+    () => Boolean(activeTrack?.cues.some((c) => c.is_loop && c.is_active_loop)),
+    [activeTrack]
+  );
+
+  const handleToggleSafeEndLoop = async () => {
+    if (!activeTrack) return;
+    const existing = activeTrack.cues.find((c) => c.is_loop && c.is_active_loop);
+    if (existing) {
+      const updated = await FerriteApi.deleteCuePoint(activeTrack.id, existing.id);
+      await syncUpdatedTrack(updated);
+      toast("Removed safe end loop");
+      return;
+    }
+    const beatMs = 60000 / Math.max(60, activeTrack.bpm);
+    const totalMs = Math.max(4000, activeTrack.duration_secs * 1000);
+    // If playhead is in the last 25% of track, place it at playhead; otherwise 16 beats before end
+    const nearEnd = deck.clock.ms > totalMs * 0.72 && deck.clock.ms + beatMs * 4 < totalMs;
+    const startMs = nearEnd
+      ? snapToBeatGrid(deck.clock.ms)
+      : snapToBeatGrid(Math.max(activeTrack.first_beat_ms, totalMs - beatMs * 16));
+    const endMs = Math.round(startMs + beatMs * 4);
+
+    const updated = await FerriteApi.setCuePoint({
+      track_id: activeTrack.id,
+      hot_cue: 0,
+      time_ms: startMs,
+      loop_end_ms: endMs,
+      comment: "SAFE END LOOP",
+      color_id: COLOR_ID_MAP.Red,
+      loop_beats: 4,
+      is_active_loop: true,
+    });
+    await syncUpdatedTrack(updated);
+    toast(`Safe end loop set at ${formatTimecode(startMs)} — auto-loops on CDJs`);
+  };
+
+  const handleAutoPhraseMarkers = async () => {
+    if (!activeTrack) return;
+    const updated = await FerriteApi.autoPhraseCues(activeTrack.id, true);
+    await syncUpdatedTrack(updated);
+    toast.success("Placed phrase bookmarks and safe end loop");
+  };
+
+  const handleToggleTrackTag = async (tr: Track, tag: string) => {
+    const exists = tr.tags.some((t) => t.toLowerCase() === tag.toLowerCase());
+    const next = exists
+      ? tr.tags.filter((t) => t.toLowerCase() !== tag.toLowerCase())
+      : [...tr.tags, tag];
+    const updated = await FerriteApi.setTrackTags(tr.id, next);
+    await syncUpdatedTrack(updated, true);
+  };
+
+  const handleAddCustomTag = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTrack || !customTagInput.trim()) return;
+    const clean = customTagInput.trim();
+    setCustomTagInput("");
+    if (activeTrack.tags.some((t) => t.toLowerCase() === clean.toLowerCase())) return;
+    const updated = await FerriteApi.setTrackTags(activeTrack.id, [...activeTrack.tags, clean]);
+    await syncUpdatedTrack(updated, true);
+  };
+
+  const handleToggleTrackPair = async (partnerTrack: Track) => {
+    if (!activeTrack || activeTrack.id === partnerTrack.id) return;
+    const lo = Math.min(activeTrack.id, partnerTrack.id);
+    const hi = Math.max(activeTrack.id, partnerTrack.id);
+    const wasPaired = trackMatches.some((m) => m.track_a_id === lo && m.track_b_id === hi);
+    const nextMatches = await FerriteApi.toggleTrackMatch(activeTrack.id, partnerTrack.id);
+    setTrackMatches(nextMatches);
+    toast(
+      wasPaired
+        ? `Unpaired “${partnerTrack.title}”`
+        : `Paired “${activeTrack.title}” ↔ “${partnerTrack.title}” for CDJ matching`
     );
   };
 
@@ -647,7 +952,7 @@ export const App: React.FC = () => {
       bpm: nextBpm,
       first_beat_ms: nextFirst,
     });
-    syncUpdatedTrack(updated);
+    await syncUpdatedTrack(updated, true);
   };
 
   useEffect(() => {
@@ -672,6 +977,8 @@ export const App: React.FC = () => {
         returnToStart();
       } else if (e.code === "KeyL") {
         void handleSetBookmarkOrLoop(true);
+      } else if (e.code === "KeyM") {
+        void handleSetBookmarkOrLoop(false);
       } else if (/^Digit[1-8]$/.test(e.code)) {
         void handleHotCuePad(Number(e.code.slice(5)), e.shiftKey);
       }
@@ -680,20 +987,126 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
+  // Set of track IDs explicitly paired with the loaded Deck A song
+  const pairedPartnerIds = useMemo(() => {
+    const ids = new Set<number>();
+    if (!activeTrack) return ids;
+    for (const m of trackMatches) {
+      if (m.track_a_id === activeTrack.id) ids.add(m.track_b_id);
+      else if (m.track_b_id === activeTrack.id) ids.add(m.track_a_id);
+    }
+    return ids;
+  }, [trackMatches, activeTrack]);
+
+  // Exact count of songs matching "Next up" (saved transition pairs + ±6% tempo & harmonic key)
+  const nextUpCount = useMemo(() => {
+    if (!activeTrack) return 0;
+    const baseBpm = activeTrack.bpm * (1 + pitchPct / 100);
+    return tracks.filter((t) => {
+      if (t.id === activeTrack.id) return false;
+      if (pairedPartnerIds.has(t.id)) return true;
+      const tempoClose = Math.abs(t.bpm - baseBpm) / Math.max(60, baseBpm) <= 0.06;
+      const keyOk = !activeTrack.key || isHarmonicCamelotMatch(t.key?.id, activeTrack.key.id);
+      return tempoClose && keyOk;
+    }).length;
+  }, [tracks, activeTrack, pitchPct, pairedPartnerIds]);
+
+  // Collect all unique tags present in library + default My Tag palette
+  const allAvailableTags = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const g of MY_TAG_GROUPS) {
+      for (const t of g.tags) {
+        seen.add(t.toLowerCase());
+        out.push(t);
+      }
+    }
+    for (const tr of tracks) {
+      for (const t of tr.tags) {
+        const low = t.trim().toLowerCase();
+        if (low && !seen.has(low)) {
+          seen.add(low);
+          out.push(t.trim());
+        }
+      }
+    }
+    return out;
+  }, [tracks]);
+
+  // Compute aggregated song count for any folder (fixes Rekordbox's dead parent folders!)
+  const folderTrackIdsMap = useMemo(() => {
+    const map = new Map<number, number[]>();
+    for (const folder of playlists.filter((p) => p.is_folder)) {
+      const seen = new Set<number>();
+      const ordered: number[] = [];
+      for (const child of playlists.filter((p) => !p.is_folder && p.parent_id === folder.id)) {
+        for (const tid of child.track_ids) {
+          if (!seen.has(tid)) {
+            seen.add(tid);
+            ordered.push(tid);
+          }
+        }
+      }
+      map.set(folder.id, ordered);
+    }
+    return map;
+  }, [playlists]);
+
+  const selectedNode = useMemo(
+    () => playlists.find((p) => p.id === selectedPlaylistId) ?? null,
+    [playlists, selectedPlaylistId]
+  );
+
   const visibleTracks = useMemo(() => {
     let list = tracks;
-    if (selectedPlaylistId !== null) {
-      const pl = playlists.find((p) => p.id === selectedPlaylistId);
-      if (pl && !pl.is_folder) {
-        const order = new Map(pl.track_ids.map((id, idx) => [id, idx]));
-        list = list
-          .filter((t) => order.has(t.id))
-          .sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
-      }
+
+    if (selectedNode) {
+      const ids = selectedNode.is_folder
+        ? folderTrackIdsMap.get(selectedNode.id) ?? []
+        : selectedNode.track_ids;
+      const order = new Map(ids.map((id, idx) => [id, idx]));
+      list = list
+        .filter((t) => order.has(t.id))
+        .sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
     }
 
     if (harmonicOnly && activeTrack?.key) {
       list = list.filter((t) => isHarmonicCamelotMatch(t.key?.id, activeTrack.key?.id));
+    }
+
+    if (pairedOrRelatedOnly && activeTrack) {
+      const baseBpm = activeTrack.bpm * (1 + pitchPct / 100);
+      list = list
+        .filter((t) => {
+          if (t.id === activeTrack.id) return false;
+          if (pairedPartnerIds.has(t.id)) return true;
+          const tempoClose = Math.abs(t.bpm - baseBpm) / Math.max(60, baseBpm) <= 0.06;
+          const keyOk =
+            !activeTrack.key || isHarmonicCamelotMatch(t.key?.id, activeTrack.key.id);
+          return tempoClose && keyOk;
+        })
+        .sort((a, b) => {
+          const ap = pairedPartnerIds.has(a.id) ? 0 : 1;
+          const bp = pairedPartnerIds.has(b.id) ? 0 : 1;
+          return ap - bp || Math.abs(a.bpm - baseBpm) - Math.abs(b.bpm - baseBpm);
+        });
+    }
+
+    if (includedFilterTags.length > 0) {
+      list = list.filter((t) =>
+        includedFilterTags.every((req) =>
+          t.tags.some((tg) => tg.toLowerCase() === req.toLowerCase())
+        )
+      );
+    }
+
+    if (excludedFilterTags.length > 0) {
+      list = list.filter(
+        (t) =>
+          !excludedFilterTags.some((exc) =>
+            t.tags.some((tg) => tg.toLowerCase() === exc.toLowerCase())
+          )
+      );
     }
 
     const q = searchQuery.trim().toLowerCase();
@@ -703,12 +1116,52 @@ export const App: React.FC = () => {
         const keyEntry = t.key ? CAMELOT_MAP[t.key.id] : undefined;
         const keyTxt = keyEntry ? `${keyEntry.camelot} ${keyEntry.classic}` : "";
         const hay =
-          `${t.title} ${t.artist} ${t.album} ${t.label} ${t.genre} ${keyTxt}`.toLowerCase();
+          `${t.title} ${t.artist} ${t.album} ${t.label} ${t.genre} ${keyTxt} ${t.tags.join(" ")}`.toLowerCase();
         return tokens.every((tok) => hay.includes(tok));
       });
     }
+
+    if (sortCol !== "default") {
+      const dir = sortAsc ? 1 : -1;
+      list = [...list].sort((a, b) => {
+        if (sortCol === "title") return a.title.localeCompare(b.title) * dir;
+        if (sortCol === "artist") return a.artist.localeCompare(b.artist) * dir;
+        if (sortCol === "bpm") return (a.bpm - b.bpm) * dir;
+        if (sortCol === "key")
+          return (camelotWheelRank(a.key?.id) - camelotWheelRank(b.key?.id) || a.bpm - b.bpm) * dir;
+        if (sortCol === "duration") return (a.duration_secs - b.duration_secs) * dir;
+        return 0;
+      });
+    }
+
     return list;
-  }, [tracks, playlists, selectedPlaylistId, harmonicOnly, activeTrack?.key, searchQuery]);
+  }, [
+    tracks,
+    selectedNode,
+    folderTrackIdsMap,
+    harmonicOnly,
+    pairedOrRelatedOnly,
+    activeTrack,
+    pitchPct,
+    pairedPartnerIds,
+    includedFilterTags,
+    excludedFilterTags,
+    searchQuery,
+    sortCol,
+    sortAsc,
+  ]);
+
+  const toggleColumnSort = (col: SortColumn) => {
+    if (sortCol !== col) {
+      setSortCol(col);
+      setSortAsc(true);
+    } else if (sortAsc) {
+      setSortAsc(false);
+    } else {
+      setSortCol("default");
+      setSortAsc(true);
+    }
+  };
 
   const chooseUsbTarget = (volume: UsbVolumeCandidate | null) => {
     setUsbTarget(volume);
@@ -772,15 +1225,66 @@ export const App: React.FC = () => {
     e.preventDefault();
     const name = newCrateName.trim();
     if (!name) return;
-    const created = await FerriteApi.createCrate(name, 0, false);
-    setPlaylists(created);
+
+    if (newCrateMode === "smart") {
+      const bMin = smartBpmMin.trim() ? Number(smartBpmMin) : null;
+      const bMax = smartBpmMax.trim() ? Number(smartBpmMax) : null;
+      const created = await FerriteApi.createSmartCrate(name, 0, {
+        required_tags: smartReqTags,
+        excluded_tags: [],
+        bpm_min: Number.isFinite(bMin) ? bMin : null,
+        bpm_max: Number.isFinite(bMax) ? bMax : null,
+        min_rating: smartMinRating > 0 ? smartMinRating : null,
+        harmonic_key: null,
+      });
+      setPlaylists(created);
+      setSmartReqTags([]);
+      setSmartBpmMin("");
+      setSmartBpmMax("");
+      setSmartMinRating(0);
+      toast(`Created smart list “${name}”`);
+    } else {
+      const isFolder = newCrateMode === "folder";
+      const created = await FerriteApi.createCrate(name, 0, isFolder);
+      setPlaylists(created);
+      toast(`Created ${isFolder ? "folder" : "playlist"} “${name}”`);
+    }
     setNewCrateName("");
     setCratePopoverOpen(false);
-    toast(`Created playlist “${name}”`);
+  };
+
+  const handleSortPlaylistHarmonic = async () => {
+    if (!selectedNode || selectedNode.is_folder || selectedNode.smart_rule) return;
+    const updated = await FerriteApi.sortPlaylistByKeyBpm(selectedNode.id);
+    setPlaylists(updated);
+    setSortCol("default");
+    toast.success(`Ordered “${selectedNode.name}” by Camelot key & tempo for CDJ flow`);
+  };
+
+  const handleMaintainLibrary = async (pickFolder: boolean) => {
+    if (maintainBusy) return;
+    setMaintainBusy(true);
+    try {
+      const rep = await FerriteApi.maintainLibrary(pickFolder);
+      await refreshLibraryState(false);
+      if (rep.relocated_tracks > 0 || rep.duplicates_merged > 0) {
+        toast.success(
+          `Relinked ${rep.relocated_tracks} moved songs · Merged ${rep.duplicates_merged} duplicates`
+        );
+      } else if (rep.missing_remaining > 0) {
+        toast(`No matching audio hashes found yet (${rep.missing_remaining} still missing)`);
+      } else {
+        toast.success("All audio files verified — 0 broken links, 0 duplicates");
+      }
+    } catch (err) {
+      toast.error(`Cleanup failed: ${String(err)}`);
+    } finally {
+      setMaintainBusy(false);
+    }
   };
 
   const handleRate = async (trackId: number, rating: number) => {
-    syncUpdatedTrack(await FerriteApi.updateTrackPrep({ track_id: trackId, rating }));
+    await syncUpdatedTrack(await FerriteApi.updateTrackPrep({ track_id: trackId, rating }), true);
   };
 
   const handleReanalyzeTrack = async (tr: Track) => {
@@ -788,9 +1292,7 @@ export const App: React.FC = () => {
     try {
       const analyzed = await FerriteApi.reanalyzeTrack(tr.id);
       setTracks((prev) => prev.map((t) => (t.id === analyzed.id ? analyzed : t)));
-      if (activeTrack?.id === analyzed.id) {
-        setActiveTrack(analyzed);
-      }
+      if (activeTrack?.id === analyzed.id) setActiveTrack(analyzed);
       const keyLabel = analyzed.key ? CAMELOT_MAP[analyzed.key.id]?.camelot ?? "" : "";
       toast.success(
         `Analyzed “${analyzed.title}” — ${analyzed.bpm.toFixed(1)} BPM · ${keyLabel}`
@@ -817,12 +1319,14 @@ export const App: React.FC = () => {
   };
 
   const triggerBrowseFiles = async () => {
+    const targetPl =
+      selectedNode && !selectedNode.is_folder && !selectedNode.smart_rule
+        ? selectedNode.id
+        : null;
     if (isTauriRuntime()) {
       setAnalyzingStatus("Analyzing key, BPM & Rekordbox waveforms…");
       try {
-        const [trackCount, playlistCount] = await FerriteApi.pickAndImportAudio(
-          selectedPlaylistId
-        );
+        const [trackCount, playlistCount] = await FerriteApi.pickAndImportAudio(targetPl);
         if (trackCount > 0 || playlistCount > 0) {
           await refreshLibraryState(trackCount > 0);
           setShowImportDialog(false);
@@ -844,11 +1348,15 @@ export const App: React.FC = () => {
     const files = Array.from(e.target.files ?? []);
     e.target.value = "";
     if (files.length === 0) return;
+    const targetPl =
+      selectedNode && !selectedNode.is_folder && !selectedNode.smart_rule
+        ? selectedNode.id
+        : null;
     setAnalyzingStatus("Analyzing key, BPM & Rekordbox waveforms…");
     try {
       let latest: Track | null = null;
       for (const file of files) {
-        latest = await FerriteApi.importBrowserAudioFile(file, selectedPlaylistId);
+        latest = await FerriteApi.importBrowserAudioFile(file, targetPl);
       }
       const fresh = await FerriteApi.bootstrap();
       setTracks(fresh.tracks);
@@ -895,12 +1403,10 @@ export const App: React.FC = () => {
     setAnalyzingStatus("Analyzing key, BPM & Rekordbox waveform…");
     try {
       const tr = await FerriteApi.importAudioPath(importAudioInput);
-      if (selectedPlaylistId !== null) {
-        await FerriteApi.addTrackToCrate(selectedPlaylistId, tr.id);
+      if (selectedNode && !selectedNode.is_folder && !selectedNode.smart_rule) {
+        await FerriteApi.addTrackToCrate(selectedNode.id, tr.id);
       }
-      const fresh = await FerriteApi.bootstrap();
-      setTracks(fresh.tracks);
-      setPlaylists(fresh.playlists);
+      await refreshLibraryState(false);
       await selectTrackForDeck(tr.id);
       setImportAudioInput("");
       setShowImportDialog(false);
@@ -931,10 +1437,24 @@ export const App: React.FC = () => {
   };
 
   const effectiveBpm = activeTrack ? activeTrack.bpm * (1 + pitchPct / 100) : null;
+  const effectiveBpmB = blendTrack ? blendTrack.bpm * (1 + pitchPctB / 100) : null;
   const activeKeyInfo = activeTrack?.key ? CAMELOT_MAP[activeTrack.key.id] : null;
-  const userPlaylists = playlists.filter((p) => !p.is_folder);
-  const selectedPlaylist = userPlaylists.find((p) => p.id === selectedPlaylistId);
-  const isFiltered = harmonicOnly || searchQuery.trim() !== "";
+  const blendKeyInfo = blendTrack?.key ? CAMELOT_MAP[blendTrack.key.id] : null;
+
+  const manualPlaylists = useMemo(
+    () => playlists.filter((p) => !p.is_folder && !p.smart_rule),
+    [playlists]
+  );
+  const activeTagFilterCount = includedFilterTags.length + excludedFilterTags.length;
+  const isFiltered =
+    harmonicOnly ||
+    pairedOrRelatedOnly ||
+    activeTagFilterCount > 0 ||
+    searchQuery.trim() !== "";
+
+  const isDecksPaired = Boolean(
+    activeTrack && blendTrack && pairedPartnerIds.has(blendTrack.id)
+  );
 
   const folders = useMemo(() => playlists.filter((p) => p.is_folder), [playlists]);
   const rootPlaylists = useMemo(
@@ -955,7 +1475,7 @@ export const App: React.FC = () => {
           onChange={(e) => void handlePickLocalAudioFiles(e)}
         />
 
-        {/* Floating 120fps Drag Chip when dragging a song onto Playlists or Player */}
+        {/* Floating 120fps Drag Chip */}
         {draggedTrack && (
           <div
             ref={dragChipRef}
@@ -970,8 +1490,13 @@ export const App: React.FC = () => {
                 → {hoverDropPlaylistName}
               </span>
             )}
-            {hoverDropDeck && (
-              <span className="type-caption font-medium text-phosphor-ink">→ Play on deck</span>
+            {hoverDropDeck === "A" && (
+              <span className="type-caption font-medium text-phosphor-ink">→ Play on Deck A</span>
+            )}
+            {hoverDropDeck === "B" && (
+              <span className="type-caption font-medium text-phosphor-ink">
+                → Test blend on Deck B
+              </span>
             )}
           </div>
         )}
@@ -981,8 +1506,8 @@ export const App: React.FC = () => {
           <div className="pointer-events-none fixed inset-3 z-[110] flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-phosphor bg-background/88 backdrop-blur-md">
             <Upload className="size-7 text-phosphor-ink" />
             <div className="type-title">
-              {selectedPlaylist
-                ? `Drop songs to analyze & add to “${selectedPlaylist.name}”`
+              {selectedNode && !selectedNode.is_folder && !selectedNode.smart_rule
+                ? `Drop songs to analyze & add to “${selectedNode.name}”`
                 : "Drop songs, folders, or XML libraries"}
             </div>
             <p className="type-caption text-muted-foreground">
@@ -992,8 +1517,7 @@ export const App: React.FC = () => {
         )}
 
         {/* ZONE 1 — LEFT NAVIGATION & USB SIDEBAR */}
-        <aside className="flex w-[220px] shrink-0 flex-col border-e border-border bg-sidebar lg:w-[248px]">
-          {/* App Brand & Explicit Dark / White Theme Switch */}
+        <aside className="flex w-[224px] shrink-0 flex-col border-e border-border bg-sidebar lg:w-[248px]">
           <div className="flex h-12 shrink-0 items-center justify-between px-3.5">
             <div className="flex items-center gap-2 ps-0.5">
               <span className="text-[0.9375rem] leading-none font-semibold tracking-[-0.02em]">
@@ -1052,7 +1576,7 @@ export const App: React.FC = () => {
               </button>
             </div>
 
-            {/* Segment B: Playlists & Folders (Drop targets for dragged songs!) */}
+            {/* Segment B: Playlists, Aggregated Folders & Smart Lists */}
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between px-2 pb-1">
                 <span className="type-overline">Playlists</span>
@@ -1061,25 +1585,133 @@ export const App: React.FC = () => {
                     <button
                       type="button"
                       className="inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                      aria-label="Create new playlist"
+                      aria-label="Create new playlist or smart list"
                     >
                       <Plus className="size-3" />
                       <span>New</span>
                     </button>
                   </PopoverTrigger>
-                  <PopoverContent side="right" align="start" className="w-60 p-3.5">
+                  <PopoverContent side="right" align="start" className="w-72 p-3.5">
                     <form onSubmit={handleCreatePlaylist} className="flex flex-col gap-3">
-                      <label htmlFor="new-playlist" className="type-body font-semibold">
-                        New playlist
-                      </label>
+                      <div className="keywell w-full" role="group" aria-label="List type">
+                        <Key
+                          pressed={newCrateMode === "playlist"}
+                          onClick={() => setNewCrateMode("playlist")}
+                          className="flex-1"
+                        >
+                          Playlist
+                        </Key>
+                        <Key
+                          pressed={newCrateMode === "smart"}
+                          onClick={() => setNewCrateMode("smart")}
+                          className="flex-1"
+                        >
+                          Smart list
+                        </Key>
+                        <Key
+                          pressed={newCrateMode === "folder"}
+                          onClick={() => setNewCrateMode("folder")}
+                          className="flex-1"
+                        >
+                          Folder
+                        </Key>
+                      </div>
+
                       <Input
                         id="new-playlist"
                         autoFocus
-                        placeholder="Warmup set"
+                        placeholder={
+                          newCrateMode === "smart"
+                            ? "Peak Hypnotic 135+"
+                            : newCrateMode === "folder"
+                              ? "Summer Tour"
+                              : "Warmup set"
+                        }
                         value={newCrateName}
                         onChange={(e) => setNewCrateName(e.target.value)}
                         className="text-base sm:text-[0.875rem]"
                       />
+
+                      {newCrateMode === "smart" && (
+                        <div className="flex flex-col gap-2.5 border-t border-border pt-2.5">
+                          <div className="flex flex-col gap-1.5">
+                            <span className="type-overline">Auto-include songs tagged</span>
+                            <div className="flex flex-wrap gap-1">
+                              {allAvailableTags.slice(0, 10).map((tg) => {
+                                const on = smartReqTags.includes(tg);
+                                return (
+                                  <button
+                                    key={tg}
+                                    type="button"
+                                    aria-pressed={on}
+                                    onClick={() =>
+                                      setSmartReqTags((prev) =>
+                                        on ? prev.filter((x) => x !== tg) : [...prev, tg]
+                                      )
+                                    }
+                                    className={cn(
+                                      "h-6 rounded-md border px-2 text-xs font-medium transition-colors",
+                                      on
+                                        ? "border-phosphor/45 bg-phosphor/12 text-phosphor-ink"
+                                        : "border-border bg-card text-muted-foreground hover:text-foreground"
+                                    )}
+                                  >
+                                    {tg}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="flex flex-col gap-1">
+                              <span className="type-overline">Min BPM</span>
+                              <Input
+                                type="number"
+                                placeholder="126"
+                                value={smartBpmMin}
+                                onChange={(e) => setSmartBpmMin(e.target.value)}
+                                className="h-7 text-xs"
+                              />
+                            </div>
+                            <div className="flex flex-col gap-1">
+                              <span className="type-overline">Max BPM</span>
+                              <Input
+                                type="number"
+                                placeholder="142"
+                                value={smartBpmMax}
+                                onChange={(e) => setSmartBpmMax(e.target.value)}
+                                className="h-7 text-xs"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between">
+                            <span className="type-overline">Minimum rating</span>
+                            <div className="flex items-center gap-0.5">
+                              {[1, 2, 3, 4, 5].map((s) => (
+                                <button
+                                  key={s}
+                                  type="button"
+                                  onClick={() =>
+                                    setSmartMinRating((prev) => (prev === s ? 0 : s))
+                                  }
+                                  className="grid size-5 place-items-center rounded text-muted-foreground/40 hover:text-foreground"
+                                >
+                                  <Star
+                                    className={cn(
+                                      "size-3",
+                                      s <= smartMinRating &&
+                                        "fill-phosphor-ink text-phosphor-ink"
+                                    )}
+                                  />
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
                       <div className="flex justify-end gap-1.5">
                         <Button
                           type="button"
@@ -1090,7 +1722,7 @@ export const App: React.FC = () => {
                           Cancel
                         </Button>
                         <Button type="submit" flat size="xs">
-                          Create playlist
+                          Create
                         </Button>
                       </div>
                     </form>
@@ -1100,45 +1732,76 @@ export const App: React.FC = () => {
 
               {folders.map((folder) => {
                 const isCollapsed = Boolean(collapsedFolders[folder.id]);
+                const isFolderSelected = selectedPlaylistId === folder.id;
+                const folderTotal = folderTrackIdsMap.get(folder.id)?.length ?? 0;
                 const children = playlists.filter(
                   (p) => !p.is_folder && p.parent_id === folder.id
                 );
                 return (
                   <div key={folder.id} className="flex flex-col gap-0.5">
-                    <button
-                      type="button"
-                      aria-expanded={!isCollapsed}
-                      onClick={() =>
-                        setCollapsedFolders((prev) => ({
-                          ...prev,
-                          [folder.id]: !prev[folder.id],
-                        }))
-                      }
-                      className="type-caption flex h-7 w-full items-center gap-1.5 rounded-lg px-2 font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent/45 hover:text-foreground"
+                    <div
+                      className={cn(
+                        "relative flex h-7 w-full items-center rounded-lg pe-2 transition-colors",
+                        isFolderSelected
+                          ? "bg-sidebar-accent font-semibold text-foreground"
+                          : "text-muted-foreground hover:bg-sidebar-accent/45 hover:text-foreground"
+                      )}
                     >
-                      <ChevronRight
-                        className={cn(
-                          "size-3.5 shrink-0 transition-transform duration-150",
-                          !isCollapsed && "rotate-90"
-                        )}
-                      />
-                      <Folder className="size-3.5 shrink-0" />
-                      <span className="truncate text-start" title={folder.name}>
-                        {folder.name}
-                      </span>
-                    </button>
+                      <button
+                        type="button"
+                        aria-label={isCollapsed ? `Expand ${folder.name}` : `Collapse ${folder.name}`}
+                        aria-expanded={!isCollapsed}
+                        onClick={() =>
+                          setCollapsedFolders((prev) => ({
+                            ...prev,
+                            [folder.id]: !prev[folder.id],
+                          }))
+                        }
+                        className="grid size-7 shrink-0 place-items-center rounded-s-lg"
+                      >
+                        <ChevronRight
+                          className={cn(
+                            "size-3.5 transition-transform duration-150",
+                            !isCollapsed && "rotate-90"
+                          )}
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPlaylistId(folder.id)}
+                        title={`Show all ${folderTotal} songs inside ${folder.name}`}
+                        className="type-caption flex min-w-0 flex-1 items-center gap-1.5 py-1 text-start font-medium"
+                      >
+                        <Folder
+                          className={cn(
+                            "size-3.5 shrink-0",
+                            isFolderSelected && "text-phosphor-ink"
+                          )}
+                        />
+                        <span className="flex-1 truncate">{folder.name}</span>
+                        <span className="text-xs text-muted-foreground tabular-nums">
+                          {folderTotal}
+                        </span>
+                      </button>
+                    </div>
 
                     {!isCollapsed && children.length > 0 && (
                       <div className="ms-3.5 flex flex-col gap-0.5 border-s border-border ps-2">
                         {children.map((pl) => (
                           <NavItem
                             key={pl.id}
-                            icon={<ListMusic className="size-3.5" />}
+                            icon={
+                              pl.smart_rule ? (
+                                <Sparkles className="size-3.5" />
+                              ) : (
+                                <ListMusic className="size-3.5" />
+                              )
+                            }
                             label={pl.name}
                             count={pl.track_ids.length}
                             active={selectedPlaylistId === pl.id}
-                            dropPlaylistId={pl.id}
-                            isDropHover={hoverDropPlaylistId === pl.id}
+                            dropPlaylistId={pl.smart_rule ? undefined : pl.id}
+                            isDropHover={!pl.smart_rule && hoverDropPlaylistId === pl.id}
                             onSelect={() => setSelectedPlaylistId(pl.id)}
                           />
                         ))}
@@ -1151,12 +1814,18 @@ export const App: React.FC = () => {
               {rootPlaylists.map((pl) => (
                 <NavItem
                   key={pl.id}
-                  icon={<ListMusic className="size-3.5" />}
+                  icon={
+                    pl.smart_rule ? (
+                      <Sparkles className="size-3.5" />
+                    ) : (
+                      <ListMusic className="size-3.5" />
+                    )
+                  }
                   label={pl.name}
                   count={pl.track_ids.length}
                   active={selectedPlaylistId === pl.id}
-                  dropPlaylistId={pl.id}
-                  isDropHover={hoverDropPlaylistId === pl.id}
+                  dropPlaylistId={pl.smart_rule ? undefined : pl.id}
+                  isDropHover={!pl.smart_rule && hoverDropPlaylistId === pl.id}
                   onSelect={() => setSelectedPlaylistId(pl.id)}
                 />
               ))}
@@ -1199,26 +1868,119 @@ export const App: React.FC = () => {
           {/* ZONE 2 — PLAYER, WAVEFORM & PREP CONTROLS */}
           <section
             aria-label="Track player"
-            data-drop-deck="true"
+            data-drop-deck="A"
             className={cn(
-              "flex shrink-0 flex-col gap-3.5 border-b border-border bg-card px-5 pt-4 pb-3.5 transition-shadow",
-              hoverDropDeck && "ring-2 ring-inset ring-phosphor"
+              "flex shrink-0 flex-col gap-3 border-b border-border bg-card px-5 pt-3.5 pb-3 transition-shadow",
+              hoverDropDeck === "A" && "ring-2 ring-inset ring-phosphor"
             )}
           >
-            {/* Row 1: Song Identity (Left) vs Segmented Labeled Readouts (Right) */}
+            {/* Row 1: Song Identity & My Tag Quick-Trigger (Left) vs CDJ Countdown & Readouts (Right) */}
             <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
               <div className="min-w-0 flex-1">
                 <h1 className="type-title truncate" title={activeTrack?.title}>
                   {activeTrack?.title ?? "Choose a song below"}
                 </h1>
-                <p className="type-caption truncate text-muted-foreground">
-                  {activeTrack
-                    ? [activeTrack.artist, activeTrack.label].filter(Boolean).join(" · ")
-                    : "Click or drag any song here to play and set jump points"}
-                </p>
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <p className="type-caption truncate text-muted-foreground">
+                    {activeTrack
+                      ? [activeTrack.artist, activeTrack.label].filter(Boolean).join(" · ")
+                      : "Click or drag any song here to play and set jump points"}
+                  </p>
+
+                  {activeTrack && (
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-well hover:text-foreground"
+                          title="Set quick CDJ My Tags for this song"
+                        >
+                          <Tag className="size-3 text-phosphor-ink/85" />
+                          <span>
+                            {activeTrack.tags.length > 0
+                              ? activeTrack.tags.join(" · ")
+                              : "Add tags"}
+                          </span>
+                        </button>
+                      </PopoverTrigger>
+                      <PopoverContent align="start" className="w-72 p-3.5">
+                        <div className="flex flex-col gap-3">
+                          <div className="flex flex-col gap-0.5">
+                            <div className="type-body font-semibold">Quick tags (CDJ My Tag)</div>
+                            <p className="type-caption text-muted-foreground">
+                              Click to tag vibe and moment — feeds smart lists and CDJ search.
+                            </p>
+                          </div>
+
+                          {MY_TAG_GROUPS.map((grp) => (
+                            <div key={grp.group} className="flex flex-col gap-1.5">
+                              <span className="type-overline">{grp.group}</span>
+                              <div className="flex flex-wrap gap-1">
+                                {grp.tags.map((tg) => {
+                                  const on = activeTrack.tags.some(
+                                    (t) => t.toLowerCase() === tg.toLowerCase()
+                                  );
+                                  return (
+                                    <button
+                                      key={tg}
+                                      type="button"
+                                      aria-pressed={on}
+                                      onClick={() => void handleToggleTrackTag(activeTrack, tg)}
+                                      className={cn(
+                                        "h-6 rounded-md border px-2 text-xs font-medium transition-colors",
+                                        on
+                                          ? "border-phosphor/50 bg-phosphor/12 text-phosphor-ink"
+                                          : "border-border bg-card text-muted-foreground hover:text-foreground"
+                                      )}
+                                    >
+                                      {tg}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+
+                          <form onSubmit={handleAddCustomTag} className="flex gap-1.5 pt-0.5">
+                            <Input
+                              placeholder="Custom tag (e.g. 303, Vinyl)…"
+                              value={customTagInput}
+                              onChange={(e) => setCustomTagInput(e.target.value)}
+                              className="h-7 text-xs"
+                            />
+                            <Button
+                              type="submit"
+                              variant="outline"
+                              flat
+                              size="xs"
+                              disabled={!customTagInput.trim()}
+                            >
+                              Add
+                            </Button>
+                          </form>
+                        </div>
+                      </PopoverContent>
+                    </Popover>
+                  )}
+                </div>
               </div>
 
-              <div className="flex shrink-0 items-end gap-5 tabular-nums">
+              <div className="flex shrink-0 items-end gap-4 sm:gap-5 tabular-nums">
+                {/* Live CDJ Bars-to-Next-Cue Countdown */}
+                <div className="hidden flex-col items-end gap-0.5 md:flex">
+                  <span ref={nextCueNameRef} className="type-overline max-w-[108px] truncate">
+                    Next marker
+                  </span>
+                  <span
+                    ref={nextCueBarsRef}
+                    className="text-[0.9375rem] leading-none font-semibold text-muted-foreground"
+                  >
+                    —
+                  </span>
+                </div>
+
+                <div className="hidden h-7 w-px bg-border md:block" aria-hidden />
+
                 <div className="flex flex-col items-end gap-0.5">
                   <span className="type-overline">Tempo</span>
                   <span className="text-[0.9375rem] leading-none font-semibold">
@@ -1258,7 +2020,7 @@ export const App: React.FC = () => {
             </div>
 
             {/* Row 2: Instant-Seek Waveform & Platter Display */}
-            <div className="oled flex h-[172px]">
+            <div className={cn("oled flex", showBlendDeck ? "h-[144px]" : "h-[172px]")}>
               <WebGpuWaveform
                 track={activeTrack}
                 clock={deck.clock}
@@ -1377,7 +2139,7 @@ export const App: React.FC = () => {
                 </div>
               </div>
 
-              <div className="keywell" role="group" aria-label="Loop and beat tools">
+              <div className="keywell" role="group" aria-label="Loop, cue, and transition tools">
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Key
@@ -1386,7 +2148,7 @@ export const App: React.FC = () => {
                       onClick={() => void handleSetBookmarkOrLoop(true)}
                       className="px-2.5"
                     >
-                      {activeLoop ? "Exit loop" : "Loop 4 beats"}
+                      {activeLoop ? "Exit loop" : "Loop"}
                     </Key>
                   </TooltipTrigger>
                   <TooltipContent>
@@ -1404,32 +2166,50 @@ export const App: React.FC = () => {
                       Bookmark
                     </Key>
                   </TooltipTrigger>
-                  <TooltipContent>Save a visual marker on the timeline</TooltipContent>
+                  <TooltipContent>
+                    Save a universal CDJ Memory Cue with bar countdown <Kbd size="sm">M</Kbd>
+                  </TooltipContent>
                 </Tooltip>
 
                 <Popover>
                   <PopoverTrigger asChild>
-                    <Key disabled={!activeTrack} className="px-2.5">
+                    <Key pressed={hasSafeEndLoop} disabled={!activeTrack} className="px-2.5">
                       Beat sync
                     </Key>
                   </PopoverTrigger>
-                  <PopoverContent align="end" className="w-64 p-4">
+                  <PopoverContent align="end" className="w-72 p-4">
                     <div className="flex flex-col gap-3.5">
                       <div className="flex flex-col gap-0.5">
-                        <div className="type-body font-semibold">Beat alignment</div>
+                        <div className="type-body font-semibold">Beat & phrase prep</div>
                         <p className="type-caption text-muted-foreground">
-                          Line up the beat markers if a song’s intro drifts.
+                          Align beat markers, auto-mark phrases, or set a safe outro loop.
                         </p>
                       </div>
 
-                      <div className="flex items-center justify-between gap-3 border-y border-border py-2.5">
-                        <span className="type-caption font-medium">Snap jump points to beat</span>
-                        <Switch
-                          aria-label="Snap jump points to beat"
-                          checked={quantizeSnap}
-                          onCheckedChange={setQuantizeSnap}
-                          className="data-[on=true]:bg-phosphor"
-                        />
+                      <div className="flex flex-col gap-2.5 border-y border-border py-2.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="type-caption font-medium">Snap jump points to beat</span>
+                          <Switch
+                            aria-label="Snap jump points to beat"
+                            checked={quantizeSnap}
+                            onCheckedChange={setQuantizeSnap}
+                            className="data-[on=true]:bg-phosphor"
+                          />
+                        </div>
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="type-caption font-medium">Safe end loop</div>
+                            <p className="text-[11px] text-muted-foreground">
+                              Auto-loops outro on CDJs so song never runs out
+                            </p>
+                          </div>
+                          <Switch
+                            aria-label="Safe end loop"
+                            checked={hasSafeEndLoop}
+                            onCheckedChange={() => void handleToggleSafeEndLoop()}
+                            className="shrink-0 data-[on=true]:bg-phosphor"
+                          />
+                        </div>
                       </div>
 
                       <div className="flex flex-col gap-1.5">
@@ -1473,34 +2253,191 @@ export const App: React.FC = () => {
                           </Key>
                         </div>
                       </div>
+
+                      <div className="flex flex-col gap-1.5 border-t border-border pt-2.5">
+                        <span className="type-overline">Fast CDJ prep</span>
+                        <Button
+                          variant="outline"
+                          flat
+                          size="xs"
+                          onClick={() => void handleAutoPhraseMarkers()}
+                          className="w-full justify-center"
+                        >
+                          Auto-mark phrases & safe end loop
+                        </Button>
+                      </div>
                     </div>
                   </PopoverContent>
                 </Popover>
+
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Key
+                      pressed={showBlendDeck}
+                      disabled={!activeTrack}
+                      onClick={handleOpenBlendTester}
+                      className="px-2.5"
+                    >
+                      Test mix
+                    </Key>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    Test a 2-song transition on your laptop and save proven pairs (free — no
+                    controller needed)
+                  </TooltipContent>
+                </Tooltip>
               </div>
             </div>
+
+            {/* OPTIONAL DECK B — FREE 2-DECK TRANSITION TESTER & PAIR LINKER */}
+            {showBlendDeck && (
+              <div
+                data-drop-deck="B"
+                className={cn(
+                  "mt-0.5 flex flex-col gap-2.5 rounded-xl border border-border bg-well p-3 transition-shadow",
+                  hoverDropDeck === "B" && "ring-2 ring-phosphor"
+                )}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="type-overline rounded bg-card px-1.5 py-0.5 text-phosphor-ink">
+                      Deck B
+                    </span>
+                    <span className="type-body truncate font-semibold">
+                      {blendTrack ? blendTrack.title : "Drag any song here to test blend"}
+                    </span>
+                    {blendTrack && (
+                      <span className="type-caption hidden truncate text-muted-foreground sm:inline">
+                        {blendTrack.artist}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-3 tabular-nums">
+                    {effectiveBpmB !== null && (
+                      <span className="type-caption font-semibold">
+                        {effectiveBpmB.toFixed(1)}{" "}
+                        <span className="font-normal text-muted-foreground">BPM</span>
+                      </span>
+                    )}
+                    {blendKeyInfo && (
+                      <span className="type-caption font-semibold">
+                        {blendKeyInfo.camelot}{" "}
+                        <span className="font-normal text-muted-foreground">
+                          {blendKeyInfo.classic}
+                        </span>
+                      </span>
+                    )}
+                    <span
+                      ref={timecodeBRef}
+                      className="font-mono text-sm font-medium text-foreground tabular-nums"
+                    >
+                      00:00.00
+                    </span>
+                  </div>
+                </div>
+
+                <div className="oled flex h-[84px]">
+                  <WebGpuWaveform
+                    track={blendTrack}
+                    clock={deckB.clock}
+                    activeLoop={null}
+                    isDark={isDark}
+                    onSeek={(ms) => deckB.seek(ms)}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <div className="keywell">
+                      <Key
+                        pressed={isPlayingB}
+                        disabled={!blendTrack}
+                        onClick={togglePlayB}
+                        className="w-[70px] px-2"
+                      >
+                        {isPlayingB ? (
+                          <Pause className="size-3 fill-current" />
+                        ) : (
+                          <Play className="size-3 fill-current" />
+                        )}
+                        <span>{isPlayingB ? "Pause" : "Play"}</span>
+                      </Key>
+                      <Key disabled={!blendTrack} onClick={returnToStartB} className="px-2">
+                        <RotateCcw className="size-3" />
+                        <span>Start</span>
+                      </Key>
+                      <Key
+                        disabled={!blendTrack || !activeTrack}
+                        onClick={handleSyncDeckBTempo}
+                        className="px-2.5"
+                      >
+                        Match tempo
+                      </Key>
+                    </div>
+                  </div>
+
+                  {/* Clean Headroom-Matched Crossfader (No Rekordbox -10 LUFS Limiter Ducking!) */}
+                  <div className="flex items-center gap-2.5">
+                    <span className="type-overline">Deck A</span>
+                    <input
+                      type="range"
+                      aria-label="Transition blend crossfader"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={crossfader}
+                      onChange={(e) => setCrossfader(Number(e.target.value))}
+                      onDoubleClick={() => setCrossfader(0.5)}
+                      className="pitch w-28 sm:w-36"
+                    />
+                    <span className="type-overline">Deck B</span>
+                  </div>
+
+                  <div className="keywell">
+                    <Key
+                      pressed={isDecksPaired}
+                      disabled={!activeTrack || !blendTrack || activeTrack.id === blendTrack.id}
+                      onClick={() => blendTrack && void handleToggleTrackPair(blendTrack)}
+                      className="px-2.5"
+                    >
+                      <Link2 className="size-3" />
+                      <span>{isDecksPaired ? "Paired for CDJ" : "Save as pair"}</span>
+                    </Key>
+                    <Key
+                      onClick={() => setShowBlendDeck(false)}
+                      aria-label="Close Deck B"
+                      className="px-2 text-muted-foreground"
+                    >
+                      <X className="size-3.5" />
+                    </Key>
+                  </div>
+                </div>
+              </div>
+            )}
           </section>
 
           {/* ZONE 3 — SONG COLLECTION & PLAYLIST TABLE */}
           <main className="flex min-h-0 flex-1 flex-col bg-background">
-            {/* Wayfinding View Title + Live Auto-Analysis Status + Filter & Export Bar */}
+            {/* Wayfinding View Title + Filter Keywell + Playlist Sort + Actions */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3">
-              <div className="flex min-w-0 flex-wrap items-center gap-3">
+              <div className="flex min-w-0 flex-wrap items-center gap-2.5">
                 <div className="flex items-baseline gap-2 pe-1">
                   <h2 className="type-title truncate">
-                    {selectedPlaylist ? selectedPlaylist.name : "All songs"}
+                    {selectedNode ? selectedNode.name : "All songs"}
                   </h2>
                   <span className="type-caption text-muted-foreground tabular-nums">
                     {visibleTracks.length} {visibleTracks.length === 1 ? "song" : "songs"}
                   </span>
                 </div>
 
-                <div className="relative w-52 sm:w-64">
+                <div className="relative w-44 lg:w-52">
                   <Search className="pointer-events-none absolute top-1/2 start-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     ref={searchInputRef}
                     type="search"
                     aria-label="Search songs"
-                    placeholder="Search title, artist, or key…"
+                    placeholder="Search songs…"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className="h-8 border-transparent bg-well ps-8 pe-7 text-base sm:text-[0.875rem] dark:bg-well"
@@ -1517,27 +2454,127 @@ export const App: React.FC = () => {
                   )}
                 </div>
 
-                <div className="keywell">
+                {/* Unified DJ Discovery & Tag Filter Keywell */}
+                <div className="keywell" role="group" aria-label="Mix filters">
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Key
                         pressed={harmonicOnly}
                         disabled={!activeKeyInfo}
                         onClick={() => setHarmonicOnly((v) => !v)}
-                        className="px-3"
+                        className="px-2.5"
                       >
-                        {harmonicOnly && activeKeyInfo
-                          ? `Matching keys · ${activeKeyInfo.camelot}`
-                          : "Matching keys"}
+                        {harmonicOnly && activeKeyInfo ? `In key · ${activeKeyInfo.camelot}` : "In key"}
                       </Key>
                     </TooltipTrigger>
                     <TooltipContent>
-                      {activeKeyInfo
-                        ? `Only show songs that blend smoothly in key with ${activeKeyInfo.camelot} (${activeKeyInfo.classic})`
-                        : "Select a song first to filter by matching musical key"}
+                      Show songs that blend harmonically with the loaded song
                     </TooltipContent>
                   </Tooltip>
+
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Key
+                        pressed={pairedOrRelatedOnly}
+                        disabled={!activeTrack}
+                        onClick={() => setPairedOrRelatedOnly((v) => !v)}
+                        className="px-2.5"
+                      >
+                        <Link2 className="size-3" />
+                        <span>{nextUpCount > 0 ? `Next up · ${nextUpCount}` : "Next up"}</span>
+                      </Key>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      Show your saved transition pairs first, plus songs within ±6% tempo & key
+                    </TooltipContent>
+                  </Tooltip>
+
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Key pressed={activeTagFilterCount > 0} className="px-2.5">
+                        <SlidersHorizontal className="size-3" />
+                        <span>
+                          {activeTagFilterCount > 0 ? `Tags · ${activeTagFilterCount}` : "Tags"}
+                        </span>
+                      </Key>
+                    </PopoverTrigger>
+                    <PopoverContent align="start" className="w-72 p-3.5">
+                      <div className="flex flex-col gap-3">
+                        <div className="flex items-center justify-between">
+                          <span className="type-body font-semibold">Filter by tag</span>
+                          {activeTagFilterCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIncludedFilterTags([]);
+                                setExcludedFilterTags([]);
+                              }}
+                              className="text-xs font-medium text-phosphor-ink hover:underline"
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
+                        <p className="type-caption text-muted-foreground">
+                          Click once to require a tag, twice to exclude it (`NOT`).
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {allAvailableTags.map((tg) => {
+                            const inc = includedFilterTags.includes(tg);
+                            const exc = excludedFilterTags.includes(tg);
+                            return (
+                              <button
+                                key={tg}
+                                type="button"
+                                onClick={() => {
+                                  if (!inc && !exc) {
+                                    setIncludedFilterTags((p) => [...p, tg]);
+                                  } else if (inc) {
+                                    setIncludedFilterTags((p) => p.filter((x) => x !== tg));
+                                    setExcludedFilterTags((p) => [...p, tg]);
+                                  } else {
+                                    setExcludedFilterTags((p) => p.filter((x) => x !== tg));
+                                  }
+                                }}
+                                className={cn(
+                                  "h-6 rounded-md border px-2 text-xs font-medium transition-colors",
+                                  inc
+                                    ? "border-phosphor/50 bg-phosphor/12 text-phosphor-ink"
+                                    : exc
+                                      ? "border-destructive/45 bg-destructive/10 text-destructive line-through"
+                                      : "border-border bg-card text-muted-foreground hover:text-foreground"
+                                )}
+                              >
+                                {tg}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </PopoverContent>
+                  </Popover>
                 </div>
+
+                {selectedNode &&
+                  !selectedNode.is_folder &&
+                  !selectedNode.smart_rule &&
+                  visibleTracks.length > 1 && (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          onClick={() => void handleSortPlaylistHarmonic()}
+                          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-well hover:text-foreground"
+                        >
+                          <ArrowUpDown className="size-3" />
+                          <span>Order by key & tempo</span>
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        Saves playlist order in smooth Camelot key + BPM progression for CDJ export
+                      </TooltipContent>
+                    </Tooltip>
+                  )}
 
                 {analyzingStatus && (
                   <span className="type-caption inline-flex items-center gap-1.5 font-medium text-phosphor-ink">
@@ -1574,17 +2611,19 @@ export const App: React.FC = () => {
                 <div className="flex h-56 flex-col items-center justify-center gap-2.5 px-6 text-center">
                   <p className="type-body font-semibold text-foreground">
                     {isFiltered
-                      ? `No songs match “${searchQuery.trim() || "matching keys"}”`
-                      : selectedPlaylist
-                        ? `“${selectedPlaylist.name}” has no songs yet`
+                      ? "No songs match your active filters"
+                      : selectedNode
+                        ? `“${selectedNode.name}” has no songs yet`
                         : "Your library is empty"}
                   </p>
                   <p className="type-caption max-w-md text-muted-foreground">
                     {isFiltered
-                      ? "Clear your search or turn off the key filter to see all songs."
-                      : selectedPlaylist
-                        ? "Drag songs onto this playlist from All songs, or drop audio files here from Finder — key, BPM, and Rekordbox waveforms are analyzed automatically."
-                        : "Drop audio files anywhere in this window, browse your Mac, or sync Apple Music / iTunes."}
+                      ? "Clear search or reset your key, pair, and tag filters to see all songs."
+                      : selectedNode?.smart_rule
+                        ? "Tag songs with matching Quick Tags and this smart list will fill itself automatically."
+                        : selectedNode
+                          ? "Drag songs onto this playlist from All songs, or drop audio files here from Finder."
+                          : "Drop audio files anywhere in this window, browse your Mac, or sync Apple Music / iTunes."}
                   </p>
                   {isFiltered ? (
                     <Button
@@ -1595,13 +2634,16 @@ export const App: React.FC = () => {
                       onClick={() => {
                         setSearchQuery("");
                         setHarmonicOnly(false);
+                        setPairedOrRelatedOnly(false);
+                        setIncludedFilterTags([]);
+                        setExcludedFilterTags([]);
                       }}
                     >
-                      Show all songs
+                      Reset filters
                     </Button>
                   ) : (
                     <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
-                      {selectedPlaylist && (
+                      {selectedNode && (
                         <Button
                           variant="outline"
                           flat
@@ -1619,13 +2661,6 @@ export const App: React.FC = () => {
                       >
                         Choose audio files…
                       </Button>
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => void handleSyncAppleMusic()}
-                      >
-                        Sync Apple Music / iTunes
-                      </Button>
                     </div>
                   )}
                 </div>
@@ -1634,14 +2669,55 @@ export const App: React.FC = () => {
                   <thead className="sticky top-0 z-10 border-b border-border bg-background/95 backdrop-blur-xs">
                     <tr className="h-9">
                       <th className="type-overline w-14 ps-4 pe-2 text-start">#</th>
-                      <th className="type-overline px-2.5 text-start">Song</th>
-                      <th className="type-overline hidden w-[26%] px-2.5 text-start md:table-cell">
-                        Artist
+                      <th className="type-overline px-2.5 text-start">
+                        <button
+                          type="button"
+                          onClick={() => toggleColumnSort("title")}
+                          className="inline-flex items-center gap-1 uppercase hover:text-foreground"
+                        >
+                          <span>Song</span>
+                          {sortCol === "title" && <span>{sortAsc ? "↑" : "↓"}</span>}
+                        </button>
                       </th>
-                      <th className="type-overline w-20 px-2.5 text-end">Tempo</th>
-                      <th className="type-overline w-24 ps-4 pe-2.5 text-start">Key</th>
+                      <th className="type-overline hidden w-[25%] px-2.5 text-start md:table-cell">
+                        <button
+                          type="button"
+                          onClick={() => toggleColumnSort("artist")}
+                          className="inline-flex items-center gap-1 uppercase hover:text-foreground"
+                        >
+                          <span>Artist</span>
+                          {sortCol === "artist" && <span>{sortAsc ? "↑" : "↓"}</span>}
+                        </button>
+                      </th>
+                      <th className="type-overline w-20 px-2.5 text-end">
+                        <button
+                          type="button"
+                          onClick={() => toggleColumnSort("bpm")}
+                          className="inline-flex items-center justify-end gap-1 uppercase hover:text-foreground"
+                        >
+                          <span>Tempo</span>
+                          {sortCol === "bpm" && <span>{sortAsc ? "↑" : "↓"}</span>}
+                        </button>
+                      </th>
+                      <th className="type-overline w-24 ps-4 pe-2.5 text-start">
+                        <button
+                          type="button"
+                          onClick={() => toggleColumnSort("key")}
+                          className="inline-flex items-center gap-1 uppercase hover:text-foreground"
+                        >
+                          <span>Key</span>
+                          {sortCol === "key" && <span>{sortAsc ? "↑" : "↓"}</span>}
+                        </button>
+                      </th>
                       <th className="type-overline hidden w-16 px-2.5 text-end sm:table-cell">
-                        Length
+                        <button
+                          type="button"
+                          onClick={() => toggleColumnSort("duration")}
+                          className="inline-flex items-center justify-end gap-1 uppercase hover:text-foreground"
+                        >
+                          <span>Length</span>
+                          {sortCol === "duration" && <span>{sortAsc ? "↑" : "↓"}</span>}
+                        </button>
                       </th>
                       <th className="type-overline w-14 ps-2 pe-5 text-end">Menu</th>
                     </tr>
@@ -1649,6 +2725,8 @@ export const App: React.FC = () => {
                   <tbody className="divide-y divide-border">
                     {visibleTracks.map((tr, idx) => {
                       const isLoaded = activeTrack?.id === tr.id;
+                      const isLoadedB = showBlendDeck && blendTrack?.id === tr.id;
+                      const isPaired = !isLoaded && pairedPartnerIds.has(tr.id);
                       const isBeingDragged = draggedTrack?.id === tr.id;
                       const keyEntry = tr.key ? CAMELOT_MAP[tr.key.id] : undefined;
                       const isHarmonic =
@@ -1658,13 +2736,21 @@ export const App: React.FC = () => {
                         <tr
                           key={tr.id}
                           onPointerDown={(e) => beginRowPointerDrag(e, tr)}
-                          onClick={() => {
+                          onClick={(e) => {
                             if (suppressNextRowClickRef.current) return;
-                            void selectTrackForDeck(tr.id);
+                            if (e.altKey) {
+                              void loadTrackOnBlendDeck(tr.id, true);
+                            } else {
+                              void selectTrackForDeck(tr.id);
+                            }
                           }}
                           className={cn(
                             "group/row h-11 cursor-pointer transition-colors duration-100 select-none",
-                            isLoaded ? "bg-foreground/[0.05]" : "hover:bg-foreground/[0.025]",
+                            isLoaded
+                              ? "bg-foreground/[0.05]"
+                              : isLoadedB
+                                ? "bg-phosphor/[0.06]"
+                                : "hover:bg-foreground/[0.025]",
                             isBeingDragged && "opacity-45"
                           )}
                         >
@@ -1677,8 +2763,10 @@ export const App: React.FC = () => {
                               {isLoaded ? (
                                 <span
                                   className="led block size-[6px]"
-                                  aria-label="Loaded on player"
+                                  aria-label="Loaded on Deck A"
                                 />
+                              ) : isLoadedB ? (
+                                <span className="font-semibold text-phosphor-ink">B</span>
                               ) : (
                                 <span>{idx + 1}</span>
                               )}
@@ -1686,8 +2774,25 @@ export const App: React.FC = () => {
                           </td>
 
                           <td className="px-2.5" title={`${tr.title} — drag onto any playlist`}>
-                            <div className="type-body truncate font-medium text-foreground">
-                              {tr.title}
+                            <div className="flex items-center gap-1.5">
+                              <span className="type-body truncate font-medium text-foreground">
+                                {tr.title}
+                              </span>
+                              {isPaired && (
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <span
+                                      className="inline-flex shrink-0 text-phosphor-ink"
+                                      aria-label="Saved transition pair with current song"
+                                    >
+                                      <Link2 className="size-3.5" />
+                                    </span>
+                                  </TooltipTrigger>
+                                  <TooltipContent>
+                                    Saved transition pair with “{activeTrack?.title}”
+                                  </TooltipContent>
+                                </Tooltip>
+                              )}
                             </div>
                             <div className="truncate text-xs text-muted-foreground md:hidden">
                               {tr.artist}
@@ -1710,8 +2815,8 @@ export const App: React.FC = () => {
                               <span
                                 title={
                                   isHarmonic
-                                    ? `${keyEntry.camelot} (${keyEntry.classic}) — auto-detected key, blends smoothly`
-                                    : `${keyEntry.camelot} (${keyEntry.classic}) — auto-detected key`
+                                    ? `${keyEntry.camelot} (${keyEntry.classic}) — blends smoothly in key`
+                                    : `${keyEntry.camelot} (${keyEntry.classic})`
                                 }
                                 className={cn(
                                   "inline-flex items-center gap-1.5",
@@ -1751,7 +2856,7 @@ export const App: React.FC = () => {
                                   <MoreHorizontal className="size-4" />
                                 </button>
                               </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end" className="w-60">
+                              <DropdownMenuContent align="end" className="w-64">
                                 <div className="px-2.5 pt-1.5 pb-1">
                                   <div className="type-caption truncate font-semibold text-foreground">
                                     {tr.title}
@@ -1770,6 +2875,28 @@ export const App: React.FC = () => {
                                   <span>Play song</span>
                                 </DropdownMenuItem>
 
+                                {!isLoaded && (
+                                  <DropdownMenuItem
+                                    onClick={() => void loadTrackOnBlendDeck(tr.id, true)}
+                                  >
+                                    <Disc3 className="size-3.5" />
+                                    <span>Test transition on Deck B</span>
+                                  </DropdownMenuItem>
+                                )}
+
+                                {activeTrack && !isLoaded && (
+                                  <DropdownMenuItem
+                                    onClick={() => void handleToggleTrackPair(tr)}
+                                  >
+                                    <Link2 className="size-3.5" />
+                                    <span>
+                                      {isPaired
+                                        ? "Unpair from current song"
+                                        : "Pair with current song"}
+                                    </span>
+                                  </DropdownMenuItem>
+                                )}
+
                                 <DropdownMenuItem
                                   onClick={() => void handleReanalyzeTrack(tr)}
                                 >
@@ -1779,8 +2906,34 @@ export const App: React.FC = () => {
 
                                 <DropdownMenuSeparator />
 
+                                <DropdownMenuLabel>Quick tags</DropdownMenuLabel>
+                                <div className="flex flex-wrap gap-1 px-2.5 py-1">
+                                  {QUICK_MENU_TAGS.map((tg) => {
+                                    const has = tr.tags.some(
+                                      (t) => t.toLowerCase() === tg.toLowerCase()
+                                    );
+                                    return (
+                                      <button
+                                        key={tg}
+                                        type="button"
+                                        onClick={() => void handleToggleTrackTag(tr, tg)}
+                                        className={cn(
+                                          "h-5.5 rounded border px-1.5 text-[11px] font-medium transition-colors",
+                                          has
+                                            ? "border-phosphor/50 bg-phosphor/12 text-phosphor-ink"
+                                            : "border-border text-muted-foreground hover:text-foreground"
+                                        )}
+                                      >
+                                        {tg}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                <DropdownMenuSeparator />
+
                                 <DropdownMenuLabel>Playlists</DropdownMenuLabel>
-                                {userPlaylists.map((playlist) => {
+                                {manualPlaylists.map((playlist) => {
                                   const included = playlist.track_ids.includes(tr.id);
                                   return (
                                     <DropdownMenuCheckboxItem
@@ -1863,8 +3016,9 @@ export const App: React.FC = () => {
             <DialogHeader>
               <DialogTitle>Export to USB</DialogTitle>
               <DialogDescription>
-                Writes Rekordbox-ready playlists, auto-detected keys, beatgrids, jump points, and
-                3-band waveforms for any CDJ, XDJ, or Opus-Quad player.
+                Atomically compiles both legacy CDJ (`export.pdb`) and OneLibrary
+                (`exportLibrary.db`), 3-band waveforms, My Tags, smart lists, and matched pairs —
+                verifying every audio file on disk.
               </DialogDescription>
             </DialogHeader>
 
@@ -1933,7 +3087,8 @@ export const App: React.FC = () => {
                 <div className="min-w-0">
                   <div className="type-body font-medium">Support older club players</div>
                   <p className="type-caption text-muted-foreground">
-                    Automatically converts hi-res songs so every track plays on older CDJs too.
+                    Prevents CDJ E-8305 errors by auto-converting hi-res WAVs and FLACs to 44.1 kHz
+                    PCM.
                   </p>
                 </div>
                 <Switch
@@ -1959,7 +3114,7 @@ export const App: React.FC = () => {
                     ok={healthReport.healthy}
                     title={
                       healthReport.healthy
-                        ? "USB drive is healthy — all songs verified"
+                        ? "USB drive is healthy — all audio & databases verified"
                         : `${healthReport.issues.length} problem(s) found on drive`
                     }
                     detail={`${healthReport.pdb_tracks} songs`}
@@ -2009,11 +3164,11 @@ export const App: React.FC = () => {
           </DialogContent>
         </Dialog>
 
-        {/* ADD MUSIC / APPLE MUSIC / REKORDBOX IMPORT DIALOG */}
+        {/* ADD MUSIC / APPLE MUSIC / RELOCATE & CLEANUP DIALOG */}
         <Dialog open={showImportDialog} onOpenChange={setShowImportDialog}>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Add music</DialogTitle>
+              <DialogTitle>Add & organize music</DialogTitle>
               <DialogDescription>
                 Every imported song is automatically analyzed for musical key, BPM, beatgrid, and
                 Rekordbox CDJ waveforms.
@@ -2026,7 +3181,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void triggerBrowseFiles()}
-                className="flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border-strong bg-well px-4 py-4 text-center transition-colors hover:bg-foreground/[0.04]"
+                className="flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border-strong bg-well px-4 py-3.5 text-center transition-colors hover:bg-foreground/[0.04]"
               >
                 <span className="type-body font-medium text-foreground">
                   Browse songs on your Mac…
@@ -2081,7 +3236,29 @@ export const App: React.FC = () => {
 
             <div className="h-px bg-border" />
 
-            {/* 3. Rekordbox or iTunes XML */}
+            {/* 3. BLAKE3 Content-Hash Auto-Relocate & Duplicate Merger */}
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <div className="type-body font-medium">Fix moved files & duplicates</div>
+                <p className="type-caption text-muted-foreground">
+                  Finds renamed or moved songs by audio fingerprint and merges duplicate copies.
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                flat
+                size="sm"
+                loading={maintainBusy}
+                onClick={() => void handleMaintainLibrary(isTauriRuntime())}
+                className="shrink-0 px-3 text-[0.8125rem]"
+              >
+                Relocate & clean
+              </Button>
+            </div>
+
+            <div className="h-px bg-border" />
+
+            {/* 4. Rekordbox or iTunes XML */}
             <form onSubmit={handleImportXml} className="flex flex-col gap-2">
               <label htmlFor="import-xml" className="type-overline">
                 Rekordbox or iTunes XML
