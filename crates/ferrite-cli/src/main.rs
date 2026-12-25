@@ -129,6 +129,7 @@ fn main() -> Result<()> {
                     allow_flac: !transcode_flac,
                     include_onelibrary: true,
                     selected_playlist_ids: None,
+                    match_usb_loudness: false,
                 },
             )?;
             println!("{}", serde_json::to_string_pretty(&report)?);

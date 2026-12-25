@@ -135,6 +135,7 @@ export interface UsbExportOptions {
   allow_flac: boolean;
   include_onelibrary: boolean;
   selected_playlist_ids: number[] | null;
+  match_usb_loudness?: boolean;
 }
 
 export interface UsbExportReport {
@@ -146,6 +147,7 @@ export interface UsbExportReport {
   audio_files_skipped_incremental: number;
   audio_files_transcoded_to_cdj_wav: number;
   anlz_files_written: number;
+  anlz_files_skipped_incremental?: number;
   pdb_size_bytes: number;
   pdb_pages_verified: number;
   onelibrary_verified: boolean;

@@ -262,10 +262,16 @@ export const App: React.FC = () => {
   // USB export & health state
   const [usbTarget, setUsbTarget] = useState<UsbVolumeCandidate | null>(null);
   const [convertForOlderPlayers, setConvertForOlderPlayers] = useState(true);
+  const [matchUsbLoudness, setMatchUsbLoudness] = useState(true);
   const [usbBusy, setUsbBusy] = useState(false);
   const [auditBusy, setAuditBusy] = useState(false);
   const [exportReport, setExportReport] = useState<UsbExportReport | null>(null);
   const [healthReport, setHealthReport] = useState<UsbHealthReport | null>(null);
+
+  // Multi-song selection (Cmd/Ctrl+Click or Shift+Click — zero checkboxes at rest!) & Tap Tempo
+  const [selectedTrackIds, setSelectedTrackIds] = useState<number[]>([]);
+  const lastClickedTrackIdRef = useRef<number | null>(null);
+  const tapTimesRef = useRef<number[]>([]);
 
   // Import & library maintenance state
   const [importAudioInput, setImportAudioInput] = useState("");
@@ -934,6 +940,74 @@ export const App: React.FC = () => {
     );
   };
 
+  const handleTapTempo = async () => {
+    if (!activeTrack) return;
+    const now = performance.now();
+    const recent = tapTimesRef.current.filter((t) => now - t < 2400);
+    recent.push(now);
+    tapTimesRef.current = recent.slice(-8);
+    if (tapTimesRef.current.length < 3) {
+      toast("Keep tapping on the beat…");
+      return;
+    }
+    const intervals: number[] = [];
+    for (let i = 1; i < tapTimesRef.current.length; i++) {
+      intervals.push(tapTimesRef.current[i] - tapTimesRef.current[i - 1]);
+    }
+    const avgMs = intervals.reduce((a, b) => a + b, 0) / intervals.length;
+    const tappedBpm = Number(Math.max(55, Math.min(210, 60000 / avgMs)).toFixed(1));
+    const updated = await FerriteApi.updateTrackPrep({
+      track_id: activeTrack.id,
+      bpm: tappedBpm,
+    });
+    await syncUpdatedTrack(updated, true);
+  };
+
+  const handleBatchAddTag = async (tag: string) => {
+    if (selectedTrackIds.length === 0) return;
+    for (const id of selectedTrackIds) {
+      const tr = tracks.find((t) => t.id === id);
+      if (tr && !tr.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) {
+        await FerriteApi.setTrackTags(id, [...tr.tags, tag]);
+      }
+    }
+    await refreshLibraryState(false);
+    toast.success(`Tagged ${selectedTrackIds.length} songs with “${tag}”`);
+  };
+
+  const handleBatchAddToPlaylist = async (playlist: PlaylistNode) => {
+    if (selectedTrackIds.length === 0) return;
+    let latest = playlists;
+    for (const id of selectedTrackIds) {
+      latest = await FerriteApi.addTrackToCrate(playlist.id, id);
+    }
+    setPlaylists(latest);
+    toast.success(`Added ${selectedTrackIds.length} songs to “${playlist.name}”`);
+  };
+
+  const handleRecoverFromCdjUsb = async (vol: UsbVolumeCandidate) => {
+    setAnalyzingStatus(`Recovering playlists, cues & beatgrids from ${vol.name}…`);
+    try {
+      const [tc, pc] = await FerriteApi.importCdjUsb(vol.path);
+      await refreshLibraryState(false);
+      setShowImportDialog(false);
+      toast.success(`Recovered ${tc} songs and ${pc} playlists from ${vol.name}`);
+    } catch (err) {
+      toast.error(`USB recovery failed: ${String(err)}`);
+    } finally {
+      setAnalyzingStatus(null);
+    }
+  };
+
+  const handleExportFreeBackup = async () => {
+    try {
+      const path = await FerriteApi.exportPortableBackup();
+      toast.success(`Saved free library backup to ${path}`);
+    } catch (err) {
+      toast.error(`Backup failed: ${String(err)}`);
+    }
+  };
+
   const handleBeatGridAdjust = async (
     action: "slip-left" | "slip-right" | "set-here" | "half" | "double"
   ) => {
@@ -1190,6 +1264,7 @@ export const App: React.FC = () => {
         allow_flac: !convertForOlderPlayers,
         include_onelibrary: true,
         selected_playlist_ids: null,
+        match_usb_loudness: matchUsbLoudness,
       });
       setExportReport(rep);
       toast.success(`USB drive ${usbTarget.name} is ready to play`);
@@ -1287,15 +1362,21 @@ export const App: React.FC = () => {
     await syncUpdatedTrack(await FerriteApi.updateTrackPrep({ track_id: trackId, rating }), true);
   };
 
-  const handleReanalyzeTrack = async (tr: Track) => {
-    setAnalyzingStatus(`Analyzing key & BPM for “${tr.title}”…`);
+  const handleReanalyzeTrack = async (tr: Track, fluidBeatgrid = false) => {
+    setAnalyzingStatus(
+      fluidBeatgrid
+        ? `Tracking fluid vinyl/live beatgrid for “${tr.title}”…`
+        : `Analyzing key & BPM for “${tr.title}”…`
+    );
     try {
-      const analyzed = await FerriteApi.reanalyzeTrack(tr.id);
+      const analyzed = await FerriteApi.reanalyzeTrack(tr.id, fluidBeatgrid);
       setTracks((prev) => prev.map((t) => (t.id === analyzed.id ? analyzed : t)));
       if (activeTrack?.id === analyzed.id) setActiveTrack(analyzed);
       const keyLabel = analyzed.key ? CAMELOT_MAP[analyzed.key.id]?.camelot ?? "" : "";
       toast.success(
-        `Analyzed “${analyzed.title}” — ${analyzed.bpm.toFixed(1)} BPM · ${keyLabel}`
+        fluidBeatgrid
+          ? `Fluid beatgrid locked for “${analyzed.title}” (${analyzed.beat_grid.length || "dynamic"} beats)`
+          : `Analyzed “${analyzed.title}” — ${analyzed.bpm.toFixed(1)} BPM · ${keyLabel}`
       );
     } catch (err) {
       toast.error(`Analysis failed: ${String(err)}`);
@@ -2243,19 +2324,22 @@ export const App: React.FC = () => {
                             className="flex-1"
                             onClick={() => void handleBeatGridAdjust("half")}
                           >
-                            Half speed
+                            Half
                           </Key>
                           <Key
                             className="flex-1"
                             onClick={() => void handleBeatGridAdjust("double")}
                           >
-                            Double speed
+                            Double
+                          </Key>
+                          <Key className="flex-1" onClick={() => void handleTapTempo()}>
+                            Tap BPM
                           </Key>
                         </div>
                       </div>
 
                       <div className="flex flex-col gap-1.5 border-t border-border pt-2.5">
-                        <span className="type-overline">Fast CDJ prep</span>
+                        <span className="type-overline">Fast CDJ & vinyl prep</span>
                         <Button
                           variant="outline"
                           flat
@@ -2264,6 +2348,15 @@ export const App: React.FC = () => {
                           className="w-full justify-center"
                         >
                           Auto-mark phrases & safe end loop
+                        </Button>
+                        <Button
+                          variant="outline"
+                          flat
+                          size="xs"
+                          onClick={() => activeTrack && void handleReanalyzeTrack(activeTrack, true)}
+                          className="w-full justify-center"
+                        >
+                          Fluid beatgrid (vinyl & live drums)
                         </Button>
                       </div>
                     </div>
@@ -2516,7 +2609,7 @@ export const App: React.FC = () => {
                           )}
                         </div>
                         <p className="type-caption text-muted-foreground">
-                          Click once to require a tag, twice to exclude it (`NOT`).
+                          Click once to require a tag, twice to hide songs with it.
                         </p>
                         <div className="flex flex-wrap gap-1.5">
                           {allAvailableTags.map((tg) => {
@@ -2726,6 +2819,7 @@ export const App: React.FC = () => {
                     {visibleTracks.map((tr, idx) => {
                       const isLoaded = activeTrack?.id === tr.id;
                       const isLoadedB = showBlendDeck && blendTrack?.id === tr.id;
+                      const isBatchSelected = selectedTrackIds.includes(tr.id);
                       const isPaired = !isLoaded && pairedPartnerIds.has(tr.id);
                       const isBeingDragged = draggedTrack?.id === tr.id;
                       const keyEntry = tr.key ? CAMELOT_MAP[tr.key.id] : undefined;
@@ -2738,6 +2832,29 @@ export const App: React.FC = () => {
                           onPointerDown={(e) => beginRowPointerDrag(e, tr)}
                           onClick={(e) => {
                             if (suppressNextRowClickRef.current) return;
+                            if (e.metaKey || e.ctrlKey) {
+                              setSelectedTrackIds((prev) =>
+                                prev.includes(tr.id)
+                                  ? prev.filter((id) => id !== tr.id)
+                                  : [...prev, tr.id]
+                              );
+                              lastClickedTrackIdRef.current = tr.id;
+                              return;
+                            }
+                            if (e.shiftKey && lastClickedTrackIdRef.current !== null) {
+                              const ids = visibleTracks.map((vt) => vt.id);
+                              const aIdx = ids.indexOf(lastClickedTrackIdRef.current);
+                              const bIdx = ids.indexOf(tr.id);
+                              if (aIdx !== -1 && bIdx !== -1) {
+                                const [lo, hi] = aIdx < bIdx ? [aIdx, bIdx] : [bIdx, aIdx];
+                                setSelectedTrackIds(ids.slice(lo, hi + 1));
+                                return;
+                              }
+                            }
+                            if (selectedTrackIds.length > 0) {
+                              setSelectedTrackIds([]);
+                            }
+                            lastClickedTrackIdRef.current = tr.id;
                             if (e.altKey) {
                               void loadTrackOnBlendDeck(tr.id, true);
                             } else {
@@ -2746,11 +2863,13 @@ export const App: React.FC = () => {
                           }}
                           className={cn(
                             "group/row h-11 cursor-pointer transition-colors duration-100 select-none",
-                            isLoaded
-                              ? "bg-foreground/[0.05]"
-                              : isLoadedB
-                                ? "bg-phosphor/[0.06]"
-                                : "hover:bg-foreground/[0.025]",
+                            isBatchSelected
+                              ? "bg-phosphor/[0.11]"
+                              : isLoaded
+                                ? "bg-foreground/[0.05]"
+                                : isLoadedB
+                                  ? "bg-phosphor/[0.06]"
+                                  : "hover:bg-foreground/[0.025]",
                             isBeingDragged && "opacity-45"
                           )}
                         >
@@ -2898,10 +3017,17 @@ export const App: React.FC = () => {
                                 )}
 
                                 <DropdownMenuItem
-                                  onClick={() => void handleReanalyzeTrack(tr)}
+                                  onClick={() => void handleReanalyzeTrack(tr, false)}
                                 >
                                   <Sparkles className="size-3.5" />
                                   <span>Re-analyze key & BPM</span>
+                                </DropdownMenuItem>
+
+                                <DropdownMenuItem
+                                  onClick={() => void handleReanalyzeTrack(tr, true)}
+                                >
+                                  <RefreshCw className="size-3.5" />
+                                  <span>Fluid beatgrid (vinyl / live drums)</span>
                                 </DropdownMenuItem>
 
                                 <DropdownMenuSeparator />
@@ -3007,6 +3133,60 @@ export const App: React.FC = () => {
                 </table>
               )}
             </div>
+
+            {/* Contextual Floating Batch Action Bar — ONLY visible when 2+ songs are Cmd/Shift-selected */}
+            {selectedTrackIds.length >= 2 && (
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border bg-card px-5 py-2.5">
+                <span className="type-caption font-semibold text-foreground tabular-nums">
+                  {selectedTrackIds.length} songs selected
+                </span>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="outline" flat size="xs">
+                        <Tag className="size-3" />
+                        <span>Batch tag</span>
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {allAvailableTags.slice(0, 12).map((tg) => (
+                        <DropdownMenuItem key={tg} onClick={() => void handleBatchAddTag(tg)}>
+                          {tg}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="outline" flat size="xs">
+                        <ListMusic className="size-3" />
+                        <span>Add to playlist</span>
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {manualPlaylists.map((pl) => (
+                        <DropdownMenuItem
+                          key={pl.id}
+                          onClick={() => void handleBatchAddToPlaylist(pl)}
+                        >
+                          {pl.name}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => setSelectedTrackIds([])}
+                  >
+                    Clear
+                  </Button>
+                </div>
+              </div>
+            )}
           </main>
         </div>
 
@@ -3016,9 +3196,8 @@ export const App: React.FC = () => {
             <DialogHeader>
               <DialogTitle>Export to USB</DialogTitle>
               <DialogDescription>
-                Atomically compiles both legacy CDJ (`export.pdb`) and OneLibrary
-                (`exportLibrary.db`), 3-band waveforms, My Tags, smart lists, and matched pairs —
-                verifying every audio file on disk.
+                Writes playlists, keys, beatgrids, jump points, tags, and matched song pairs for
+                both older CDJs and modern OneLibrary players — verifying every audio file on disk.
               </DialogDescription>
             </DialogHeader>
 
@@ -3082,21 +3261,37 @@ export const App: React.FC = () => {
             </div>
 
             <div className="flex flex-col gap-2">
-              <span className="type-overline">Player compatibility</span>
-              <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card/60 px-3.5 py-3">
-                <div className="min-w-0">
-                  <div className="type-body font-medium">Support older club players</div>
-                  <p className="type-caption text-muted-foreground">
-                    Prevents CDJ E-8305 errors by auto-converting hi-res WAVs and FLACs to 44.1 kHz
-                    PCM.
-                  </p>
+              <span className="type-overline">Player compatibility & audio</span>
+              <div className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border bg-card/60">
+                <div className="flex items-center justify-between gap-4 px-3.5 py-2.5">
+                  <div className="min-w-0">
+                    <div className="type-body font-medium">Support older club players</div>
+                    <p className="type-caption text-muted-foreground">
+                      Converts Bandcamp/DAW WAVs, hi-res files, and FLACs so older CDJs never
+                      refuse a song.
+                    </p>
+                  </div>
+                  <Switch
+                    aria-label="Support older club players"
+                    checked={convertForOlderPlayers}
+                    onCheckedChange={setConvertForOlderPlayers}
+                    className="shrink-0 data-[on=true]:bg-phosphor"
+                  />
                 </div>
-                <Switch
-                  aria-label="Support older club players"
-                  checked={convertForOlderPlayers}
-                  onCheckedChange={setConvertForOlderPlayers}
-                  className="shrink-0 data-[on=true]:bg-phosphor"
-                />
+                <div className="flex items-center justify-between gap-4 px-3.5 py-2.5">
+                  <div className="min-w-0">
+                    <div className="type-body font-medium">Match song loudness on USB</div>
+                    <p className="type-caption text-muted-foreground">
+                      Brings up quiet vinyl rips cleanly without clipping or volume pumping.
+                    </p>
+                  </div>
+                  <Switch
+                    aria-label="Match song loudness on USB"
+                    checked={matchUsbLoudness}
+                    onCheckedChange={setMatchUsbLoudness}
+                    className="shrink-0 data-[on=true]:bg-phosphor"
+                  />
+                </div>
               </div>
             </div>
 
@@ -3236,24 +3431,61 @@ export const App: React.FC = () => {
 
             <div className="h-px bg-border" />
 
-            {/* 3. BLAKE3 Content-Hash Auto-Relocate & Duplicate Merger */}
-            <div className="flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <div className="type-body font-medium">Fix moved files & duplicates</div>
-                <p className="type-caption text-muted-foreground">
-                  Finds renamed or moved songs by audio fingerprint and merges duplicate copies.
-                </p>
+            {/* 3. BLAKE3 Relocate, CDJ USB Recovery & Zero-Subscription Backup */}
+            <div className="flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="type-body font-medium">Fix moved files & free backup</div>
+                  <p className="type-caption text-muted-foreground">
+                    Relink renamed songs by audio hash, merge duplicates, or save an open backup.
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    flat
+                    size="sm"
+                    loading={maintainBusy}
+                    onClick={() => void handleMaintainLibrary(isTauriRuntime())}
+                    className="px-2.5 text-[0.8125rem]"
+                  >
+                    Relocate & clean
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void handleExportFreeBackup()}
+                    className="px-2.5 text-[0.8125rem]"
+                  >
+                    Backup
+                  </Button>
+                </div>
               </div>
-              <Button
-                variant="outline"
-                flat
-                size="sm"
-                loading={maintainBusy}
-                onClick={() => void handleMaintainLibrary(isTauriRuntime())}
-                className="shrink-0 px-3 text-[0.8125rem]"
-              >
-                Relocate & clean
-              </Button>
+
+              {usbVolumes.some((v) => v.has_pioneer_folder) && (
+                <div className="flex items-center justify-between gap-4 rounded-xl bg-well px-3 py-2">
+                  <div className="min-w-0">
+                    <div className="type-caption font-medium text-foreground">
+                      Recover from existing CDJ USB
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Pull songs, playlists, hot cues, and beatgrids back off a Rekordbox USB stick.
+                    </p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    flat
+                    size="xs"
+                    onClick={() => {
+                      const stick = usbVolumes.find((v) => v.has_pioneer_folder) ?? usbVolumes[0];
+                      if (stick) void handleRecoverFromCdjUsb(stick);
+                    }}
+                    className="shrink-0"
+                  >
+                    Recover USB
+                  </Button>
+                </div>
+              )}
             </div>
 
             <div className="h-px bg-border" />

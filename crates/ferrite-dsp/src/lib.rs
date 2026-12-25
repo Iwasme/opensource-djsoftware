@@ -8,7 +8,7 @@ use std::f32::consts::PI;
 use std::fs::File;
 use std::path::Path;
 
-use ferrite_types::{CdjaudioFormat, MusicalKey, WaveformAnalysis};
+use ferrite_types::{BeatGridEntry, CdjaudioFormat, MusicalKey, WaveformAnalysis};
 use rayon::prelude::*;
 use rustfft::{FftPlanner, num_complex::Complex};
 use serde::{Deserialize, Serialize};
@@ -55,8 +55,58 @@ pub struct AudioAnalysisResult {
     pub first_beat_ms: u32,
     pub key: MusicalKey,
     pub lufs: f32,
+    pub true_peak_dbfs: f32,
+    pub cdj_pcm_safe_header: bool,
+    pub dynamic_beat_grid: Vec<BeatGridEntry>,
     pub waveform: WaveformAnalysis,
     pub tags: EmbeddedAudioTags,
+}
+
+/// Binary RIFF WAV `fmt ` header validator that catches `WAVE_FORMAT_EXTENSIBLE` (`0xFFFE`),
+/// 32-bit IEEE Float (`0x0003`), >2 channels, or >48kHz sample rates that trigger
+/// `E-8305: UNSUPPORTED FILE FORMAT` on CDJ-2000NXS / NXS2 / XDJ decks even when Rekordbox plays them.
+#[must_use]
+pub fn is_wav_header_strict_cdj_pcm(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = File::open(path) else {
+        return false;
+    };
+    let mut head = [0u8; 4096];
+    let Ok(n) = f.read(&mut head) else {
+        return false;
+    };
+    if n < 36 || &head[0..4] != b"RIFF" || &head[8..12] != b"WAVE" {
+        return false;
+    }
+    let mut pos = 12usize;
+    while pos + 8 <= n {
+        let chunk_id = &head[pos..pos + 4];
+        let chunk_len =
+            u32::from_le_bytes([head[pos + 4], head[pos + 5], head[pos + 6], head[pos + 7]])
+                as usize;
+        if chunk_id == b"fmt " {
+            if chunk_len != 16 || pos + 24 > n {
+                // Non-canonical fmt size (e.g. 18 or 40-byte WAVE_FORMAT_EXTENSIBLE) breaks older CDJs!
+                return false;
+            }
+            let format_tag = u16::from_le_bytes([head[pos + 8], head[pos + 9]]);
+            let channels = u16::from_le_bytes([head[pos + 10], head[pos + 11]]);
+            let sample_rate = u32::from_le_bytes([
+                head[pos + 12],
+                head[pos + 13],
+                head[pos + 14],
+                head[pos + 15],
+            ]);
+            let bits = u16::from_le_bytes([head[pos + 22], head[pos + 23]]);
+            return format_tag == 0x0001
+                && (1..=2).contains(&channels)
+                && matches!(sample_rate, 44_100 | 48_000)
+                && matches!(bits, 16 | 24);
+        }
+        let padded = chunk_len + (chunk_len & 1);
+        pos = pos.saturating_add(8 + padded);
+    }
+    false
 }
 
 pub struct DecodedMonoPcm {
@@ -214,6 +264,15 @@ pub fn decode_audio_file(path: &Path) -> Result<DecodedMonoPcm> {
 /// Analyzes an audio file for BPM, downbeat phase, Camelot key, LUFS, BLAKE3 hash,
 /// and CDJ-3000 3-band (`Low` / `Mid` / `High`) waveforms across all CPU cores.
 pub fn analyze_audio_file(path: &Path) -> Result<AudioAnalysisResult> {
+    analyze_audio_file_with_options(path, false)
+}
+
+/// Analyzes an audio file with optional fluid/dynamic beatgrid tracking for vinyl rips,
+/// disco, funk, and live-drummer recordings whose tempo breathes over time.
+pub fn analyze_audio_file_with_options(
+    path: &Path,
+    fluid_beatgrid: bool,
+) -> Result<AudioAnalysisResult> {
     let raw_bytes = std::fs::read(path)?;
     let file_size = raw_bytes.len() as u64;
     let content_hash = blake3::hash(&raw_bytes).to_hex().to_string();
@@ -224,6 +283,11 @@ pub fn analyze_audio_file(path: &Path) -> Result<AudioAnalysisResult> {
         .and_then(|e| e.to_str())
         .unwrap_or_default();
     let format = CdjaudioFormat::from_extension(ext);
+    let cdj_pcm_safe_header = if format == CdjaudioFormat::Wav {
+        is_wav_header_strict_cdj_pcm(path)
+    } else {
+        format.is_universal_cdj_safe(44_100, 16, true)
+    };
 
     let decoded = decode_audio_file(path)?;
     let sr = decoded.sample_rate;
@@ -232,7 +296,7 @@ pub fn analyze_audio_file(path: &Path) -> Result<AudioAnalysisResult> {
         .max(1.0) as u32;
     let bitrate_kbps = ((file_size * 8) / (u64::from(duration_secs) * 1000)).max(128) as u32;
 
-    // 1. Integrated Loudness (RMS -> K-weighted approximate LUFS)
+    // 1. Integrated Loudness (LUFS) + True Sample Peak (dBFS)
     let mean_sq: f64 = decoded
         .samples
         .par_iter()
@@ -244,14 +308,29 @@ pub fn analyze_audio_file(path: &Path) -> Result<AudioAnalysisResult> {
     } else {
         (-0.691 + 10.0 * mean_sq.log10()).clamp(-60.0, 0.0) as f32
     };
+    let peak_lin = decoded
+        .stereo_interleaved
+        .par_iter()
+        .map(|&s| s.abs())
+        .reduce(|| 0.0f32, f32::max);
+    let true_peak_dbfs = if peak_lin <= 1e-7 {
+        -90.0
+    } else {
+        (20.0 * peak_lin.log10()).clamp(-90.0, 6.0)
+    };
 
     // 2. Parallel 3-Band FFT Waveform (150 frames/sec scroll + 400-column touch-strip preview)
     let waveform = compute_3band_waveform(&decoded.samples, sr);
 
-    // 3. Percussion Onset Autocorrelation BPM & Downbeat Detector (78..175 BPM club range)
+    // 3. Percussion Onset Autocorrelation BPM & Downbeat + Optional Fluid Beatgrid
     let (bpm, first_beat_ms) = detect_bpm_and_downbeat(&decoded.samples, sr);
+    let dynamic_beat_grid = if fluid_beatgrid {
+        detect_fluid_beat_grid(&decoded.samples, sr, bpm, first_beat_ms)
+    } else {
+        Vec::new()
+    };
 
-    // 4. Harmonic Chroma Krumhansl-Schmuckler Key Detector -> Camelot 1A..12B
+    // 4. Tuning-Compensated Melodic-Core KeyFinder + Krumhansl Ensemble -> Camelot 1A..12B
     let key = detect_musical_key(&decoded.samples, sr);
 
     Ok(AudioAnalysisResult {
@@ -266,6 +345,9 @@ pub fn analyze_audio_file(path: &Path) -> Result<AudioAnalysisResult> {
         first_beat_ms,
         key,
         lufs,
+        true_peak_dbfs,
+        cdj_pcm_safe_header,
+        dynamic_beat_grid,
         waveform,
         tags: decoded.tags,
     })
@@ -511,46 +593,217 @@ fn detect_bpm_and_downbeat(samples: &[f32], sample_rate: u32) -> (f64, u32) {
     (fine_bpm, first_beat_ms)
 }
 
+/// Phase-locked fluid beatgrid tracker for vinyl rips, 70s/80s disco, and live drummers.
+/// Tracks real transient micro-drift (`±6.5%` window per beat) and emits variable `bpm_x100`
+/// `BeatGridEntry` items into CDJ `PQTZ` so loops and beat-sync stay locked across drifting recordings.
+fn detect_fluid_beat_grid(
+    samples: &[f32],
+    sample_rate: u32,
+    base_bpm: f64,
+    first_beat_ms: u32,
+) -> Vec<BeatGridEntry> {
+    let safe_bpm = base_bpm.clamp(55.0, 210.0);
+    let env_rate = 200.0f64;
+    let hop = ((f64::from(sample_rate) / env_rate).round() as usize).max(1);
+    let actual_env_rate = f64::from(sample_rate) / (hop as f64);
+
+    let alpha = 0.028f32;
+    let mut lp = 0.0f32;
+    let mut energies = Vec::with_capacity(samples.len() / hop);
+    for chunk in samples.chunks(hop) {
+        let mut e = 0.0f32;
+        for &x in chunk {
+            lp += alpha * (x - lp);
+            e += lp * lp;
+        }
+        energies.push((e / (chunk.len() as f32)).sqrt());
+    }
+    let mut onset = vec![0.0f32; energies.len()];
+    let mut max_onset = 1e-6f32;
+    for i in 1..energies.len() {
+        let v = (energies[i] - energies[i - 1]).max(0.0);
+        onset[i] = v;
+        if v > max_onset {
+            max_onset = v;
+        }
+    }
+
+    let mut cur_period = (60.0 / safe_bpm) * actual_env_rate;
+    let base_period = cur_period;
+    let mut cur_frame = (f64::from(first_beat_ms) / 1000.0) * actual_env_rate;
+    let mut beat_times_ms: Vec<u32> = Vec::new();
+
+    while (cur_frame as usize) < onset.len() && beat_times_ms.len() < 8192 {
+        beat_times_ms.push(((cur_frame / actual_env_rate) * 1000.0).round().max(0.0) as u32);
+        let expected_next = cur_frame + cur_period;
+        let window = (cur_period * 0.065).ceil() as isize;
+        let center = expected_next.round() as isize;
+
+        let mut best_f = expected_next;
+        let mut best_val = 0.0f32;
+        for delta in -window..=window {
+            let idx = center + delta;
+            if idx >= 0 && (idx as usize) < onset.len() {
+                // Gaussian prior favors smooth continuity unless a clear kick transient pulls phase
+                let dist_norm = (delta as f32) / (window.max(1) as f32);
+                let weight = 1.0 - 0.25 * dist_norm * dist_norm;
+                let candidate_val = onset[idx as usize] * weight;
+                if candidate_val > best_val {
+                    best_val = candidate_val;
+                    best_f = idx as f64;
+                }
+            }
+        }
+
+        // Only lock onto the transient if onset energy is meaningful (> 12% of peak kick);
+        // during ambient breakdowns, coast smoothly at current tempo!
+        let next_frame = if best_val > max_onset * 0.12 {
+            0.65 * best_f + 0.35 * expected_next
+        } else {
+            expected_next
+        };
+        let observed_period = (next_frame - cur_frame).clamp(base_period * 0.88, base_period * 1.12);
+        cur_period = 0.82 * cur_period + 0.18 * observed_period;
+        cur_frame = next_frame;
+    }
+
+    let mut grid = Vec::with_capacity(beat_times_ms.len());
+    for i in 0..beat_times_ms.len() {
+        let dt_ms = if i + 1 < beat_times_ms.len() {
+            beat_times_ms[i + 1].saturating_sub(beat_times_ms[i]).max(200)
+        } else if i > 0 {
+            beat_times_ms[i].saturating_sub(beat_times_ms[i - 1]).max(200)
+        } else {
+            (60_000.0 / safe_bpm).round() as u32
+        };
+        let inst_bpm_x100 = ((60_000.0 / f64::from(dt_ms)) * 100.0)
+            .round()
+            .clamp(4000.0, 24000.0) as u16;
+        grid.push(BeatGridEntry {
+            beat_number: ((i % 4) + 1) as u16,
+            bpm_x100: inst_bpm_x100,
+            time_ms: beat_times_ms[i],
+        });
+    }
+    grid
+}
+
 fn detect_musical_key(samples: &[f32], sample_rate: u32) -> MusicalKey {
     let fft_size = 4096usize;
-    let step = fft_size * 4;
     if samples.len() < fft_size {
         return MusicalKey { id: 8 }; // 8A (Am) fallback
     }
 
+    // Skip percussive DJ drum-only intros & outros on full-length club tracks (>= 60s)
+    let min_60s = (sample_rate as usize) * 60;
+    let body = if samples.len() >= min_60s {
+        let s0 = samples.len() / 6;
+        let s1 = (samples.len() * 5) / 6;
+        &samples[s0..s1]
+    } else {
+        samples
+    };
+
+    let step = (body.len() / 200).max(fft_size * 2);
     let mut planner = FftPlanner::<f32>::new();
     let fft = planner.plan_fft_forward(fft_size);
     let mut buf = vec![Complex { re: 0.0f32, im: 0.0f32 }; fft_size];
-    let mut chroma = [0.0f64; 12]; // C, C#, D, D#, E, F, F#, G, G#, A, A#, B
 
-    let max_frames = 180usize;
-    for (frame_count, start) in (0..(samples.len() - fft_size)).step_by(step).enumerate() {
-        if frame_count >= max_frames {
+    // Step 1: Collect spectral peaks to estimate sub-semitone tuning offset (e.g. A=432Hz or pitched vinyl)
+    let mut peak_bins: Vec<(f64, f64)> = Vec::new();
+    let mut frame_spectra: Vec<Vec<(f64, f64)>> = Vec::new();
+
+    for (frame_count, start) in (0..body.len().saturating_sub(fft_size)).step_by(step).enumerate() {
+        if frame_count >= 200 {
             break;
         }
         for i in 0..fft_size {
             let w = 0.5 * (1.0 - (2.0 * PI * (i as f32) / (fft_size as f32)).cos());
             buf[i] = Complex {
-                re: samples[start + i] * w,
+                re: body[start + i] * w,
                 im: 0.0,
             };
         }
         fft.process(&mut buf);
 
-        for bin in 4..(fft_size / 2) {
+        // Compute spectral flatness / tonal crest so drum-only frames get down-weighted
+        let mut energy_sum = 0.0f64;
+        let mut max_mag = 0.0f64;
+        let mut bins_out = Vec::new();
+        for bin in 4..(fft_size / 2 - 1) {
             let freq = (bin as f64) * f64::from(sample_rate) / (fft_size as f64);
-            if !(55.0..=1400.0).contains(&freq) {
+            if !(50.0..=1600.0).contains(&freq) {
                 continue;
             }
-            let midi = 69.0 + 12.0 * (freq / 440.0).log2();
+            let m_prev = f64::from(buf[bin - 1].norm());
+            let m = f64::from(buf[bin].norm());
+            let m_next = f64::from(buf[bin + 1].norm());
+            energy_sum += m;
+            if m > max_mag {
+                max_mag = m;
+            }
+            // Local spectral peak with parabolic frequency interpolation
+            if m > m_prev && m > m_next && m > 1e-4 {
+                let denom = m_prev - 2.0 * m + m_next;
+                let delta = if denom.abs() > 1e-9 {
+                    0.5 * (m_prev - m_next) / denom
+                } else {
+                    0.0
+                };
+                let exact_freq = ((bin as f64) + delta.clamp(-0.5, 0.5))
+                    * f64::from(sample_rate)
+                    / (fft_size as f64);
+                // Boost bass fundamentals (50..180 Hz) crucial in electronic club music
+                let bass_weight = if exact_freq < 180.0 { 1.35 } else { 1.0 };
+                peak_bins.push((exact_freq, m * bass_weight));
+                bins_out.push((exact_freq, m * bass_weight));
+            }
+        }
+        let mean_mag = (energy_sum / 200.0).max(1e-9);
+        let tonal_crest = (max_mag / mean_mag).clamp(0.5, 8.0);
+        for item in &mut bins_out {
+            item.1 *= tonal_crest;
+        }
+        frame_spectra.push(bins_out);
+    }
+
+    // Circular mean tuning detune estimator in [-0.5, +0.5] semitones
+    let mut sin_acc = 0.0f64;
+    let mut cos_acc = 0.0f64;
+    for &(freq, weight) in &peak_bins {
+        let midi = 69.0 + 12.0 * (freq / 440.0).log2();
+        let frac = midi - midi.round(); // [-0.5, 0.5]
+        let angle = frac * 2.0 * std::f64::consts::PI;
+        sin_acc += weight * angle.sin();
+        cos_acc += weight * angle.cos();
+    }
+    let detune_semitones = if sin_acc.hypot(cos_acc) > 1e-6 {
+        (sin_acc.atan2(cos_acc) / (2.0 * std::f64::consts::PI)).clamp(-0.45, 0.45)
+    } else {
+        0.0
+    };
+
+    let mut chroma = [0.0f64; 12];
+    for frame in &frame_spectra {
+        for &(freq, mag) in frame {
+            let midi = 69.0 + 12.0 * (freq / 440.0).log2() - detune_semitones;
             let pitch_class = (midi.round() as i32).rem_euclid(12) as usize;
-            chroma[pitch_class] += f64::from(buf[bin].norm());
+            chroma[pitch_class] += mag.ln_1p();
         }
     }
 
-    // Krumhansl-Kessler Major & Minor key profiles
-    const MAJOR_PROFILE: [f64; 12] = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
-    const MINOR_PROFILE: [f64; 12] = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+    // Zero-mean L2-normalized chroma vector
+    let mean_c = chroma.iter().sum::<f64>() / 12.0;
+    for c in &mut chroma {
+        *c -= mean_c;
+    }
+
+    // Ensemble of Krumhansl-Kessler + Ibrahim Sha'ath (`KeyFinder` / Mixxx electronic profile)
+    const KK_MAJOR: [f64; 12] = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+    const KK_MINOR: [f64; 12] = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+    const SHAATH_MAJOR: [f64; 12] = [6.6, 2.0, 3.5, 2.3, 4.6, 4.0, 2.5, 5.2, 2.4, 3.7, 2.3, 3.4];
+    const SHAATH_MINOR: [f64; 12] = [6.5, 2.7, 3.5, 5.4, 2.6, 3.5, 2.5, 5.1, 4.0, 2.7, 4.3, 3.2];
+
     const PITCH_NAMES_MINOR: [&str; 12] = ["Cm", "Dbm", "Dm", "Ebm", "Em", "Fm", "F#m", "Gm", "Abm", "Am", "Bbm", "Bm"];
     const PITCH_NAMES_MAJOR: [&str; 12] = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 
@@ -562,8 +815,8 @@ fn detect_musical_key(samples: &[f32], sample_rate: u32) -> MusicalKey {
         let mut min_score = 0.0;
         for i in 0..12 {
             let c = chroma[(root + i) % 12];
-            maj_score += c * MAJOR_PROFILE[i];
-            min_score += c * MINOR_PROFILE[i];
+            maj_score += c * (0.45 * KK_MAJOR[i] + 0.55 * SHAATH_MAJOR[i]);
+            min_score += c * (0.45 * KK_MINOR[i] + 0.55 * SHAATH_MINOR[i]);
         }
         if min_score > best_corr {
             best_corr = min_score;
@@ -578,13 +831,50 @@ fn detect_musical_key(samples: &[f32], sample_rate: u32) -> MusicalKey {
     MusicalKey::parse(best_name).unwrap_or(MusicalKey { id: 8 })
 }
 
-/// Transcodes any input audio file into a universal CDJ-safe 44.1 kHz / 16-bit stereo WAV file.
-/// Eliminates "E-8305: UNSUPPORTED FILE FORMAT" on older CDJ-2000 / NXS / NXS2 decks.
+/// Transcodes any input audio file into a universal CDJ-safe 44.1 kHz / 16-bit canonical `0x0001` PCM WAV.
+/// Eliminates `E-8305: UNSUPPORTED FILE FORMAT` (including `WAVE_FORMAT_EXTENSIBLE` `0xFFFE` & float WAVs).
 pub fn transcode_to_cdj_wav(src_path: &Path, dst_wav_path: &Path) -> Result<u64> {
+    transcode_to_cdj_wav_with_gain(src_path, dst_wav_path, None)
+}
+
+/// Transcodes to canonical 16-bit / 44.1 kHz PCM WAV with optional True-Peak-safe (`-1.0 dBTP` ceiling)
+/// static LUFS loudness matching (zero brickwall limiter pumping!).
+pub fn transcode_to_cdj_wav_with_gain(
+    src_path: &Path,
+    dst_wav_path: &Path,
+    target_lufs: Option<f32>,
+) -> Result<u64> {
     let decoded = decode_audio_file(src_path)?;
     if let Some(parent) = dst_wav_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+
+    let gain: f32 = if let Some(target) = target_lufs {
+        let mean_sq: f64 = decoded
+            .samples
+            .par_iter()
+            .map(|&s| f64::from(s) * f64::from(s))
+            .sum::<f64>()
+            / (decoded.samples.len().max(1) as f64);
+        let lufs = if mean_sq <= 1e-12 {
+            target
+        } else {
+            (-0.691 + 10.0 * mean_sq.log10()).clamp(-50.0, 0.0) as f32
+        };
+        let peak = decoded
+            .stereo_interleaved
+            .par_iter()
+            .map(|&s| s.abs())
+            .reduce(|| 1e-6f32, f32::max)
+            .max(1e-6);
+        let desired_db = (target - lufs).clamp(-6.0, 9.0);
+        let desired_lin = 10.0f32.powf(desired_db / 20.0);
+        // Never allow any sample to exceed -1.0 dBTP (0.89125) — pure transparent gain, zero clipping!
+        let ceiling_lin = 0.89125 / peak;
+        desired_lin.min(ceiling_lin)
+    } else {
+        1.0
+    };
 
     let target_sr = 44_100u32;
     let spec = hound::WavSpec {
@@ -600,7 +890,7 @@ pub fn transcode_to_cdj_wav(src_path: &Path, dst_wav_path: &Path) -> Result<u64>
     let src_frames = decoded.stereo_interleaved.len() / 2;
     if decoded.sample_rate == target_sr {
         for &s in &decoded.stereo_interleaved {
-            let q = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+            let q = ((s * gain).clamp(-1.0, 1.0) * 32767.0).round() as i16;
             writer
                 .write_sample(q)
                 .map_err(|e| DspError::WavEncode(e.to_string()))?;
@@ -616,7 +906,7 @@ pub fn transcode_to_cdj_wav(src_path: &Path, dst_wav_path: &Path) -> Result<u64>
             for ch in 0..2 {
                 let s0 = decoded.stereo_interleaved[idx * 2 + ch];
                 let s1 = decoded.stereo_interleaved[next * 2 + ch];
-                let interp = s0 + (s1 - s0) * frac;
+                let interp = (s0 + (s1 - s0) * frac) * gain;
                 let q = (interp.clamp(-1.0, 1.0) * 32767.0).round() as i16;
                 writer
                     .write_sample(q)

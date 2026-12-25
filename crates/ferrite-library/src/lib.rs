@@ -6,7 +6,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
-use ferrite_dsp::{analyze_audio_file, synthesize_club_demo_wav};
+use ferrite_anlz::parse_and_verify_anlz;
+use ferrite_dsp::{
+    analyze_audio_file, analyze_audio_file_with_options, synthesize_club_demo_wav,
+};
+use ferrite_pdb::parse_and_verify_pdb;
 use ferrite_types::{
     BeatGridEntry, CdjaudioFormat, CuePoint, ExportSnapshot, MusicalKey, PlaylistNode,
     SmartPlaylistRule, Track, TrackColor, TrackMatch, WaveformAnalysis,
@@ -29,6 +33,8 @@ pub enum LibraryError {
     Xml(String),
     #[error("JSON serialization error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("CDJ USB parse error: {0}")]
+    UsbParse(String),
     #[error("Track {0} not found")]
     TrackNotFound(u32),
 }
@@ -1340,6 +1346,16 @@ impl FerriteLibrary {
 
     /// Re-runs full DSP Key + BPM + Downbeat + 3-Band CDJ Waveform analysis on an existing track.
     pub fn reanalyze_track(&mut self, track_id: u32) -> Result<Track> {
+        self.reanalyze_track_with_mode(track_id, false)
+    }
+
+    /// Re-analyzes a track with either a locked electronic grid (`fluid_beatgrid = false`)
+    /// or a phase-locked dynamic beatgrid (`fluid_beatgrid = true`) for vinyl rips, disco, and live drums.
+    pub fn reanalyze_track_with_mode(
+        &mut self,
+        track_id: u32,
+        fluid_beatgrid: bool,
+    ) -> Result<Track> {
         let mut tr = self.get_track(track_id, false)?;
         let path = PathBuf::from(&tr.source_path);
         if !path.exists() {
@@ -1348,7 +1364,7 @@ impl FerriteLibrary {
                 format!("Audio file missing on disk: {}", tr.source_path),
             )));
         }
-        let analysis = analyze_audio_file(&path)?;
+        let analysis = analyze_audio_file_with_options(&path, fluid_beatgrid)?;
         tr.bpm = analysis.bpm;
         tr.first_beat_ms = analysis.first_beat_ms;
         tr.key = Some(analysis.key);
@@ -1358,11 +1374,15 @@ impl FerriteLibrary {
         tr.duration_secs = analysis.duration_secs;
         tr.lufs = analysis.lufs;
         tr.content_hash = analysis.content_hash;
-        tr.beat_grid = Self::build_constant_beat_grid(
-            analysis.bpm,
-            analysis.first_beat_ms,
-            analysis.duration_secs,
-        );
+        tr.beat_grid = if fluid_beatgrid && !analysis.dynamic_beat_grid.is_empty() {
+            analysis.dynamic_beat_grid
+        } else {
+            Self::build_constant_beat_grid(
+                analysis.bpm,
+                analysis.first_beat_ms,
+                analysis.duration_secs,
+            )
+        };
         tr.waveform = Some(analysis.waveform);
         if tr.cues.is_empty() {
             tr.cues.push(CuePoint {
@@ -1380,6 +1400,223 @@ impl FerriteLibrary {
         }
         let id = self.upsert_track(tr)?;
         self.get_track(id, true)
+    }
+
+    /// Reverse-imports an existing Rekordbox / CDJ USB drive (`/PIONEER/rekordbox/export.pdb` + `USBANLZ`),
+    /// rescuing every song, playlist folder tree, Hot Cue A..H, Memory Cue, Active Loop, and BeatGrid
+    /// directly into Ferrite without Rekordbox installed.
+    pub fn import_cdj_usb(&mut self, usb_root: &Path) -> Result<(usize, usize)> {
+        let pdb_path = usb_root.join("PIONEER").join("rekordbox").join("export.pdb");
+        if !pdb_path.is_file() {
+            return Err(LibraryError::UsbParse(format!(
+                "No /PIONEER/rekordbox/export.pdb found on {}",
+                usb_root.display()
+            )));
+        }
+        let pdb_bytes = fs::read(&pdb_path)?;
+        let summary = parse_and_verify_pdb(&pdb_bytes)
+            .map_err(|e| LibraryError::UsbParse(e.to_string()))?;
+
+        let recovered_dir = self.db_dir.join("usb_recovered");
+        fs::create_dir_all(&recovered_dir)?;
+
+        let mut usb_id_to_local: HashMap<u32, u32> = HashMap::new();
+        let mut imported_tracks = 0usize;
+
+        for ptr in &summary.tracks {
+            let usb_audio = usb_root.join(ptr.file_path.trim_start_matches('/'));
+            let local_audio_path = if usb_audio.is_file() {
+                let safe_name = usb_audio
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("recovered.wav");
+                let dst = recovered_dir.join(safe_name);
+                if !dst.is_file() {
+                    let _ = fs::copy(&usb_audio, &dst);
+                }
+                dst
+            } else {
+                usb_audio
+            };
+
+            let artist = summary
+                .artists
+                .get(&ptr.artist_id)
+                .cloned()
+                .unwrap_or_default();
+            let album = summary
+                .albums
+                .get(&ptr.album_id)
+                .cloned()
+                .unwrap_or_default();
+            let genre = summary
+                .genres
+                .get(&ptr.genre_id)
+                .cloned()
+                .unwrap_or_default();
+            let key = summary
+                .keys
+                .get(&ptr.key_id)
+                .and_then(|k| MusicalKey::parse(k))
+                .or_else(|| {
+                    (1..=24)
+                        .contains(&ptr.key_id)
+                        .then_some(MusicalKey { id: ptr.key_id })
+                });
+
+            // Parse cues & beatgrid from ANLZ0000.EXT (colored/named cues) or ANLZ0000.DAT
+            let anlz_dat = usb_root.join(ptr.analyze_path.trim_start_matches('/'));
+            let anlz_ext = anlz_dat.with_extension("EXT");
+            let mut cues = Vec::new();
+            let mut beat_grid = Vec::new();
+
+            if let Ok(dat_bytes) = fs::read(&anlz_dat) {
+                if let Ok(parsed_dat) = parse_and_verify_anlz(&dat_bytes) {
+                    beat_grid = parsed_dat.beat_grid;
+                    cues.extend(parsed_dat.memory_cues);
+                    cues.extend(parsed_dat.hot_cues);
+                }
+            }
+            if let Ok(ext_bytes) = fs::read(&anlz_ext) {
+                if let Ok(parsed_ext) = parse_and_verify_anlz(&ext_bytes) {
+                    if !parsed_ext.hot_cues.is_empty() || !parsed_ext.memory_cues.is_empty() {
+                        cues.clear();
+                        cues.extend(parsed_ext.memory_cues);
+                        cues.extend(parsed_ext.hot_cues);
+                    }
+                }
+            }
+
+            let first_beat_ms = beat_grid.first().map_or(0, |b| b.time_ms);
+            let file_name = local_audio_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("track.wav")
+                .to_string();
+
+            let mut tr = Track {
+                id: 0,
+                title: ptr.title.clone(),
+                artist,
+                album,
+                remixer: String::new(),
+                label: String::new(),
+                composer: String::new(),
+                genre,
+                comment: String::new(),
+                mix_name: String::new(),
+                source_path: local_audio_path.display().to_string(),
+                file_name,
+                file_size: fs::metadata(&local_audio_path).map_or(0, |m| m.len()),
+                format: ptr.format,
+                bpm: f64::from(ptr.tempo_x100) / 100.0,
+                first_beat_ms,
+                key,
+                duration_secs: u32::from(ptr.duration_secs),
+                sample_rate: 44_100,
+                bit_depth: 16,
+                bitrate_kbps: 1411,
+                rating: ptr.rating.min(5),
+                color: TrackColor::from_id(ptr.color_id),
+                track_number: 1,
+                disc_number: 1,
+                year: 2026,
+                play_count: 0,
+                autoload_hotcues: true,
+                date_added: Utc::now().format("%Y-%m-%d").to_string(),
+                lufs: -9.0,
+                content_hash: String::new(),
+                cues,
+                beat_grid,
+                waveform: None,
+                tags: Vec::new(),
+            };
+
+            tr = Self::enrich_imported_track_with_dsp(tr);
+            let local_id = self.upsert_track(tr)?;
+            usb_id_to_local.insert(ptr.id, local_id);
+            imported_tracks += 1;
+        }
+
+        // Reconstruct folder & playlist hierarchy under a recovered root folder
+        let usb_folder_name = usb_root
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Recovered USB");
+        let root_folder = self.find_or_create_folder(&format!("USB · {usb_folder_name}"))?;
+        let mut pl_id_map: HashMap<u32, u32> = HashMap::new();
+        pl_id_map.insert(0, root_folder);
+
+        let mut imported_playlists = 0usize;
+        let mut remaining = summary.playlists.clone();
+        for _ in 0..8 {
+            if remaining.is_empty() {
+                break;
+            }
+            let mut next_round = Vec::new();
+            for node in remaining {
+                if let Some(&mapped_parent) = pl_id_map.get(&node.parent_id) {
+                    let created_id = if node.is_folder {
+                        self.create_playlist(&node.name, mapped_parent, true)?
+                    } else {
+                        let pid =
+                            self.find_or_create_playlist_in_folder(&node.name, mapped_parent)?;
+                        for usb_tid in &node.track_ids {
+                            if let Some(&local_tid) = usb_id_to_local.get(usb_tid) {
+                                let _ = self.add_track_to_playlist(pid, local_tid);
+                            }
+                        }
+                        imported_playlists += 1;
+                        pid
+                    };
+                    pl_id_map.insert(node.id, created_id);
+                } else {
+                    next_round.push(node);
+                }
+            }
+            remaining = next_round;
+        }
+
+        Ok((imported_tracks, imported_playlists))
+    }
+
+    /// Writes a zero-subscription, human-readable portable JSON backup of the entire DJ library
+    /// (tracks, cues, loops, fluid beatgrids, My Tags, Smart Lists, and proven Track Match pairs).
+    pub fn export_portable_backup(&self, out_path: &Path) -> Result<String> {
+        let snapshot = self.build_export_snapshot("FERRITE-PORTABLE-BACKUP")?;
+        if let Some(parent) = out_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let bytes = serde_json::to_vec_pretty(&snapshot)?;
+        fs::write(out_path, bytes)?;
+        Ok(out_path.display().to_string())
+    }
+
+    /// Atomically updates `<ferrite-data>/now-playing.json` so OBS streamers, radio overlays,
+    /// and VJ software get real-time structured track metadata without screen-scraping.
+    pub fn write_now_playing_feed(&self, track_id: u32) -> Result<String> {
+        let tr = self.get_track(track_id, false)?;
+        let payload = serde_json::json!({
+            "track_id": tr.id,
+            "title": tr.title,
+            "artist": tr.artist,
+            "album": tr.album,
+            "label": tr.label,
+            "genre": tr.genre,
+            "bpm": tr.bpm,
+            "key_camelot": tr.key.map(|k| k.camelot()),
+            "key_classic": tr.key.map(|k| k.classic()),
+            "lufs": tr.lufs,
+            "duration_secs": tr.duration_secs,
+            "tags": tr.tags,
+            "updated_at": Utc::now().to_rfc3339(),
+        });
+        let feed_path = self.db_dir.join("now-playing.json");
+        let tmp_path = self.db_dir.join("now-playing.json.tmp");
+        fs::write(&tmp_path, serde_json::to_vec_pretty(&payload)?)?;
+        fs::rename(&tmp_path, &feed_path)?;
+        Ok(feed_path.display().to_string())
     }
 
     fn build_constant_beat_grid(
@@ -2650,5 +2887,9 @@ mod tests {
 
         let reloaded = lib.get_track(t1.id, false).unwrap();
         assert_eq!(reloaded.source_path, completely_renamed.display().to_string());
+
+        // 6. Fluid / Dynamic beatgrid analysis for vinyl / live drums
+        let fluid = lib.reanalyze_track_with_mode(t1.id, true).unwrap();
+        assert!(!fluid.beat_grid.is_empty());
     }
 }

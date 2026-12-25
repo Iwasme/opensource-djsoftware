@@ -1232,13 +1232,85 @@ export const FerriteApi = {
     return [0, 0];
   },
 
-  async reanalyzeTrack(trackId: number): Promise<Track> {
+  async reanalyzeTrack(trackId: number, fluidBeatgrid = false): Promise<Track> {
     if (isTauriRuntime()) {
-      return invoke<Track>("reanalyze_track_cmd", { trackId });
+      return invoke<Track>("reanalyze_track_cmd", { trackId, fluidBeatgrid });
     }
     await new Promise((r) => setTimeout(r, 180));
-    const found = browserTracks.find((t) => t.id === trackId) ?? browserTracks[0];
-    return found;
+    browserTracks = browserTracks.map((tr) => {
+      if (tr.id !== trackId) return tr;
+      if (!fluidBeatgrid) return { ...tr, beat_grid: [] };
+      const beatMs = 60000 / Math.max(60, tr.bpm);
+      const count = Math.min(512, Math.floor((tr.duration_secs * 1000) / beatMs));
+      let curMs = tr.first_beat_ms;
+      const grid = Array.from({ length: count }, (_, idx) => {
+        // Subtle organic live-drummer micro-groove around base BPM
+        const drift = Math.sin(idx / 8) * 0.45;
+        const localBpm = tr.bpm + drift;
+        const entry = {
+          beat_number: (idx % 4) + 1,
+          bpm_x100: Math.round(localBpm * 100),
+          time_ms: Math.round(curMs),
+        };
+        curMs += 60000 / localBpm;
+        return entry;
+      });
+      return { ...tr, beat_grid: grid };
+    });
+    return browserTracks.find((t) => t.id === trackId) ?? browserTracks[0];
+  },
+
+  async importCdjUsb(usbPath: string): Promise<[number, number]> {
+    if (isTauriRuntime()) {
+      return invoke<[number, number]>("import_cdj_usb_cmd", { usbPath });
+    }
+    await new Promise((r) => setTimeout(r, 260));
+    const folderName = `USB · ${usbPath.split("/").pop() || "CLUB_USB"}`;
+    if (!browserPlaylists.some((p) => p.is_folder && p.name === folderName)) {
+      const fid = 950;
+      browserPlaylists = [
+        ...browserPlaylists,
+        {
+          id: fid,
+          parent_id: 0,
+          name: folderName,
+          is_folder: true,
+          sort_order: browserPlaylists.length + 1,
+          track_ids: [],
+        },
+        {
+          id: 951,
+          parent_id: fid,
+          name: "Recovered Club Set",
+          is_folder: false,
+          sort_order: 1,
+          track_ids: [1, 2, 5],
+        },
+      ];
+      return [3, 1];
+    }
+    return [browserTracks.length, 1];
+  },
+
+  async exportPortableBackup(): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke<string>("export_portable_backup_cmd", { targetPath: null });
+    }
+    const snapshot = {
+      device_name: "FERRITE-PORTABLE-BACKUP",
+      export_date: new Date().toISOString().slice(0, 10),
+      tracks: browserTracks.map((t) => ({ ...t, waveform: null })),
+      playlists: evaluateBrowserSmartPlaylists(),
+      track_matches: browserTrackMatches,
+    };
+    const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "ferrite-library-backup.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return "~/Downloads/ferrite-library-backup.json";
   },
 
   async syncAppleMusic(): Promise<[number, number]> {

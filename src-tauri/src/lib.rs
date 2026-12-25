@@ -76,6 +76,7 @@ fn query_library_tracks(
 #[tauri::command]
 fn load_deck_track(state: State<'_, AppState>, track_id: u32) -> Result<Track, String> {
     let lib = state.library.lock().map_err(map_err)?;
+    let _ = lib.write_now_playing_feed(track_id);
     lib.get_track(track_id, true).map_err(map_err)
 }
 
@@ -357,9 +358,41 @@ fn import_paths_batch_cmd(
 }
 
 #[tauri::command]
-fn reanalyze_track_cmd(state: State<'_, AppState>, track_id: u32) -> Result<Track, String> {
+fn reanalyze_track_cmd(
+    state: State<'_, AppState>,
+    track_id: u32,
+    fluid_beatgrid: Option<bool>,
+) -> Result<Track, String> {
     let mut lib = state.library.lock().map_err(map_err)?;
-    lib.reanalyze_track(track_id).map_err(map_err)
+    lib.reanalyze_track_with_mode(track_id, fluid_beatgrid.unwrap_or(false))
+        .map_err(map_err)
+}
+
+#[tauri::command]
+fn import_cdj_usb_cmd(
+    state: State<'_, AppState>,
+    usb_path: String,
+) -> Result<(usize, usize), String> {
+    let mut lib = state.library.lock().map_err(map_err)?;
+    lib.import_cdj_usb(Path::new(usb_path.trim()))
+        .map_err(map_err)
+}
+
+#[tauri::command]
+fn export_portable_backup_cmd(
+    state: State<'_, AppState>,
+    target_path: Option<String>,
+) -> Result<String, String> {
+    let out_path = if let Some(custom) = target_path.filter(|s| !s.trim().is_empty()) {
+        PathBuf::from(custom.trim())
+    } else {
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+        PathBuf::from(home)
+            .join("Desktop")
+            .join("ferrite-library-backup.json")
+    };
+    let lib = state.library.lock().map_err(map_err)?;
+    lib.export_portable_backup(&out_path).map_err(map_err)
 }
 
 #[tauri::command]
@@ -685,6 +718,8 @@ pub fn run() {
             import_paths_batch_cmd,
             pick_and_import_audio_cmd,
             reanalyze_track_cmd,
+            import_cdj_usb_cmd,
+            export_portable_backup_cmd,
             sync_apple_music_cmd,
             export_rekordbox_xml_cmd,
             list_usb_targets_cmd,
