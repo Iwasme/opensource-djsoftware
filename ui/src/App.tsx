@@ -1,7 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion, MotionConfig } from "motion/react";
 import { toast } from "sonner";
-import { Check, Moon, MoreHorizontal, Pause, Play, Plus, Search, Sun } from "lucide-react";
+import {
+  ChevronRight,
+  Disc3,
+  Folder,
+  HardDrive,
+  ListMusic,
+  Moon,
+  MoreHorizontal,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  Search,
+  Star,
+  Sun,
+  X,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -14,15 +30,11 @@ import {
 } from "@/components/ui/dialog";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -48,7 +60,7 @@ import {
 } from "./types";
 import { WebGpuWaveform } from "./WebGpuWaveform";
 
-/** Colours written to the exported cues, as shown on the players. */
+/** Hardware cue colors written into the exported CDJ database. */
 const HOT_CUE_COLORS: TrackColorName[] = [
   "Green",
   "Red",
@@ -60,7 +72,6 @@ const HOT_CUE_COLORS: TrackColorName[] = [
   "Yellow",
 ];
 const HOT_CUE_PADS = [1, 2, 3, 4, 5, 6, 7, 8];
-const RATINGS = [0, 1, 2, 3, 4, 5];
 
 function formatTimecode(ms: number): string {
   const clamped = Math.max(0, Math.floor(ms));
@@ -82,7 +93,7 @@ function needsCdjConversion(track: Track): boolean {
   return track.sample_rate > 48000 || (track.bit_depth !== 16 && track.bit_depth !== 24);
 }
 
-/** A flush key for use inside a `.keywell`. `pressed` latches it down and lights it. */
+/** Flush hardware key inside a `.keywell`. `pressed` latches it down and illuminates it. */
 function Key({
   pressed,
   className,
@@ -92,11 +103,13 @@ function Key({
 }
 
 function NavItem({
+  icon,
   label,
   count,
   active,
   onSelect,
 }: {
+  icon: React.ReactNode;
   label: string;
   count: number;
   active: boolean;
@@ -106,67 +119,61 @@ function NavItem({
     <button
       type="button"
       onClick={onSelect}
-      aria-current={active || undefined}
+      aria-current={active ? "page" : undefined}
+      title={label}
       className={cn(
-        "relative flex h-7 w-full items-center gap-2 px-4 text-[13px] transition-colors duration-150",
+        "type-body relative flex h-8 w-full items-center gap-2 rounded-lg px-2 transition-colors duration-150",
         active
           ? "font-semibold text-foreground"
-          : "font-medium text-sidebar-foreground hover:text-foreground"
+          : "font-normal text-sidebar-foreground hover:bg-sidebar-accent/55 hover:text-foreground"
       )}
     >
       {active && (
         <motion.span
-          layoutId="sidebar-indicator"
-          transition={{ type: "spring", duration: 0.25, bounce: 0 }}
-          className="absolute inset-y-1.5 left-0 w-0.5 bg-phosphor"
+          layoutId="sidebar-active-pill"
+          transition={{ type: "spring", duration: 0.24, bounce: 0 }}
+          className="absolute inset-0 rounded-lg bg-sidebar-accent"
         />
       )}
-      <span className="flex-1 truncate text-start">{label}</span>
-      <span className="text-[11px] font-medium text-muted-foreground tabular-nums">{count}</span>
+      <span
+        className={cn(
+          "relative z-10 shrink-0",
+          active ? "text-phosphor-ink" : "text-muted-foreground"
+        )}
+      >
+        {icon}
+      </span>
+      <span className="relative z-10 flex-1 truncate text-start">{label}</span>
+      <span className="relative z-10 text-xs font-medium text-muted-foreground tabular-nums">
+        {count}
+      </span>
     </button>
   );
 }
 
-function SwitchRow({
-  label,
-  hint,
-  checked,
-  onCheckedChange,
+function StatusReadout({
+  ok,
+  title,
+  detail,
 }: {
-  label: string;
-  hint: string;
-  checked: boolean;
-  onCheckedChange: (checked: boolean) => void;
+  ok: boolean;
+  title: string;
+  detail: string;
 }) {
-  return (
-    <div className="flex items-center justify-between gap-4 py-2.5">
-      <div className="min-w-0">
-        <div className="text-[13px] font-medium">{label}</div>
-        <div className="text-[11.5px] text-muted-foreground">{hint}</div>
-      </div>
-      <Switch
-        aria-label={label}
-        checked={checked}
-        onCheckedChange={onCheckedChange}
-        className="data-[on=true]:bg-phosphor"
-      />
-    </div>
-  );
-}
-
-function Readout({ ok, label, value }: { ok: boolean; label: string; value: string }) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 3 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
-      className="flex items-center gap-2 text-xs"
+      transition={{ duration: 0.15, ease: [0.23, 1, 0.32, 1] }}
+      className="flex items-center justify-between gap-3 rounded-xl bg-well px-3.5 py-2.5 shadow-(--well-shadow)"
     >
-      <span
-        className={cn("size-1.5 shrink-0 rounded-full", ok ? "bg-success" : "bg-destructive")}
-      />
-      <span className="flex-1 font-medium">{label}</span>
-      <span className="telemetry text-muted-foreground">{value}</span>
+      <div className="flex min-w-0 items-center gap-2.5">
+        <span
+          className={cn("size-2 shrink-0 rounded-full", ok ? "bg-success" : "bg-destructive")}
+        />
+        <span className="type-caption truncate font-medium text-foreground">{title}</span>
+      </div>
+      <span className="type-caption shrink-0 text-muted-foreground tabular-nums">{detail}</span>
     </motion.div>
   );
 }
@@ -179,10 +186,11 @@ export const App: React.FC = () => {
   const [activeTrack, setActiveTrack] = useState<Track | null>(null);
 
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<number | null>(null);
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<number, boolean>>({});
   const [harmonicOnly, setHarmonicOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
-  // The playhead is not state: it lives in `deck.clock`, which draws it directly.
+  // Live playhead stays outside React state so playback runs at 120fps with zero re-renders.
   const [deck] = useState(() => new DeckAudio());
   const [isPlaying, setIsPlaying] = useState(false);
   const [pitchPct, setPitchPct] = useState(0);
@@ -195,8 +203,8 @@ export const App: React.FC = () => {
   const [newCrateName, setNewCrateName] = useState("");
 
   const [usbTarget, setUsbTarget] = useState<UsbVolumeCandidate | null>(null);
-  const [usbAllowFlac, setUsbAllowFlac] = useState(true);
-  const [usbIncludeOneLib, setUsbIncludeOneLib] = useState(true);
+  // Default ON so every track plays reliably on older club CDJs out of the box.
+  const [convertForOlderPlayers, setConvertForOlderPlayers] = useState(true);
   const [usbBusy, setUsbBusy] = useState(false);
   const [auditBusy, setAuditBusy] = useState(false);
   const [exportReport, setExportReport] = useState<UsbExportReport | null>(null);
@@ -206,6 +214,7 @@ export const App: React.FC = () => {
   const [importXmlInput, setImportXmlInput] = useState("");
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const audioFilePickerRef = useRef<HTMLInputElement>(null);
   const timecodeRef = useRef<HTMLSpanElement>(null);
   const remainingRef = useRef<HTMLSpanElement>(null);
   const deckRequestRef = useRef(0);
@@ -251,7 +260,7 @@ export const App: React.FC = () => {
     deck.loop = activeLoop;
   }, [deck, activeLoop]);
 
-  // Written straight to the DOM on every frame, without a React render.
+  // Direct DOM updates on every animation frame — zero React renders during playback.
   useEffect(() => {
     const { clock } = deck;
     let shownTime = "";
@@ -277,7 +286,7 @@ export const App: React.FC = () => {
     setIsPlaying(deck.clock.playing);
   };
 
-  const returnToCue = () => {
+  const returnToStart = () => {
     deck.pause();
     setIsPlaying(false);
     deck.seek(activeTrack?.first_beat_ms ?? 0);
@@ -290,22 +299,32 @@ export const App: React.FC = () => {
     return Math.max(0, Math.round(activeTrack.first_beat_ms + beats * beatMs));
   };
 
-  const selectTrackForDeck = async (trackId: number) => {
-    // Every selection counts, so picking the loaded track cancels a pending load.
+  const selectTrackForDeck = async (trackId: number, playImmediately = false) => {
     const request = ++deckRequestRef.current;
-    if (activeTrack?.id === trackId) return;
+    if (activeTrack?.id === trackId) {
+      if (playImmediately && !deck.clock.playing) {
+        deck.play();
+        setIsPlaying(true);
+      }
+      return;
+    }
     try {
       const full = await FerriteApi.loadDeckTrack(trackId);
       if (request !== deckRequestRef.current) return;
       setActiveLoop(null);
       setActiveTrack(full);
+      if (playImmediately) {
+        requestAnimationFrame(() => {
+          deck.play();
+          setIsPlaying(true);
+        });
+      }
     } catch (err) {
-      toast.error(`Unable to load track: ${String(err)}`);
+      toast.error(`Unable to load song: ${String(err)}`);
     }
   };
 
   const syncUpdatedTrack = (updated: Track) => {
-    // Cue and grid edits leave the audio alone; keeping the waveform avoids redrawing it.
     setActiveTrack((prev) =>
       prev?.id === updated.id ? { ...updated, waveform: prev.waveform ?? updated.waveform } : prev
     );
@@ -322,7 +341,7 @@ export const App: React.FC = () => {
     if (clear) {
       if (!existing) return;
       syncUpdatedTrack(await FerriteApi.deleteCuePoint(activeTrack.id, existing.id));
-      toast(`Cleared cue ${letter}`);
+      toast(`Removed jump point ${letter}`);
       return;
     }
 
@@ -347,10 +366,10 @@ export const App: React.FC = () => {
       loop_beats: 0,
     });
     syncUpdatedTrack(updated);
-    toast(`Cue ${letter} set at ${formatTimecode(snapped)}`);
+    toast(`Saved jump point ${letter} at ${formatTimecode(snapped)}`);
   };
 
-  const handleSetMemoryOrLoop = async (asFourBeatLoop: boolean) => {
+  const handleSetBookmarkOrLoop = async (asFourBeatLoop: boolean) => {
     if (!activeTrack) return;
     if (asFourBeatLoop && activeLoop) {
       setActiveLoop(null);
@@ -365,15 +384,15 @@ export const App: React.FC = () => {
       hot_cue: 0,
       time_ms: startMs,
       loop_end_ms: endMs,
-      comment: asFourBeatLoop ? "4B" : "",
+      comment: asFourBeatLoop ? "4-beat" : "",
       color_id: asFourBeatLoop ? COLOR_ID_MAP.Orange : COLOR_ID_MAP.Aqua,
       loop_beats: asFourBeatLoop ? 4 : 0,
     });
     syncUpdatedTrack(updated);
     toast(
       asFourBeatLoop
-        ? `4-beat loop set at ${formatTimecode(startMs)}`
-        : `Memory cue saved at ${formatTimecode(startMs)}`
+        ? `Looping 4 beats from ${formatTimecode(startMs)}`
+        : `Saved bookmark at ${formatTimecode(startMs)}`
     );
   };
 
@@ -398,7 +417,6 @@ export const App: React.FC = () => {
     syncUpdatedTrack(updated);
   };
 
-  // No dependency list: the handler always sees the current render, and playback causes none.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -418,11 +436,10 @@ export const App: React.FC = () => {
       } else if (e.repeat) {
         return;
       } else if (e.code === "KeyC") {
-        returnToCue();
+        returnToStart();
       } else if (e.code === "KeyL") {
-        void handleSetMemoryOrLoop(true);
+        void handleSetBookmarkOrLoop(true);
       } else if (/^Digit[1-8]$/.test(e.code)) {
-        // By code: with Shift held, `key` is a symbol rather than the digit.
         void handleHotCuePad(Number(e.code.slice(5)), e.shiftKey);
       }
     };
@@ -450,7 +467,8 @@ export const App: React.FC = () => {
     if (q) {
       const tokens = q.split(/\s+/);
       list = list.filter((t) => {
-        const keyTxt = t.key ? CAMELOT_MAP[t.key.id]?.camelot ?? "" : "";
+        const keyEntry = t.key ? CAMELOT_MAP[t.key.id] : undefined;
+        const keyTxt = keyEntry ? `${keyEntry.camelot} ${keyEntry.classic}` : "";
         const hay =
           `${t.title} ${t.artist} ${t.album} ${t.label} ${t.genre} ${keyTxt}`.toLowerCase();
         return tokens.every((tok) => hay.includes(tok));
@@ -461,7 +479,6 @@ export const App: React.FC = () => {
 
   const chooseUsbTarget = (volume: UsbVolumeCandidate | null) => {
     setUsbTarget(volume);
-    // The reports describe the drive they ran on.
     setExportReport(null);
     setHealthReport(null);
   };
@@ -473,7 +490,7 @@ export const App: React.FC = () => {
       chooseUsbTarget(targets.find((t) => t.path === vol?.path) ?? targets[0] ?? null);
       setShowUsbDialog(true);
     } catch (err) {
-      toast.error(`Unable to list drives: ${String(err)}`);
+      toast.error(`Unable to read USB drives: ${String(err)}`);
     }
   };
 
@@ -484,13 +501,15 @@ export const App: React.FC = () => {
     try {
       const rep = await FerriteApi.exportCdjUsb(usbTarget.path, {
         device_name: usbTarget.name || "CLUB_USB",
-        allow_flac: usbAllowFlac,
-        include_onelibrary: usbIncludeOneLib,
+        allow_flac: !convertForOlderPlayers,
+        // Always include OneLibrary automatically so both modern and legacy players work seamlessly.
+        include_onelibrary: true,
         selected_playlist_ids: null,
       });
       setExportReport(rep);
+      toast.success(`USB drive ${usbTarget.name} is ready to play`);
     } catch (err) {
-      toast.error(`Sync failed: ${String(err)}`);
+      toast.error(`USB export failed: ${String(err)}`);
     } finally {
       setUsbBusy(false);
     }
@@ -502,29 +521,60 @@ export const App: React.FC = () => {
     try {
       setHealthReport(await FerriteApi.auditCdjUsb(usbTarget.path));
     } catch (err) {
-      toast.error(`Verify failed: ${String(err)}`);
+      toast.error(`USB check failed: ${String(err)}`);
     } finally {
       setAuditBusy(false);
     }
   };
 
-  const handleCreateCrate = async (e: React.FormEvent) => {
+  const handleCreatePlaylist = async (e: React.FormEvent) => {
     e.preventDefault();
     const name = newCrateName.trim();
     if (!name) return;
-    setPlaylists(await FerriteApi.createCrate(name, 0, false));
+    const created = await FerriteApi.createCrate(name, 0, false);
+    setPlaylists(created);
     setNewCrateName("");
     setCratePopoverOpen(false);
-    toast(`Created "${name}"`);
+    toast(`Created playlist “${name}”`);
   };
 
   const handleRate = async (trackId: number, rating: number) => {
     syncUpdatedTrack(await FerriteApi.updateTrackPrep({ track_id: trackId, rating }));
   };
 
-  const handleAddToCrate = async (crate: PlaylistNode, trackId: number) => {
-    setPlaylists(await FerriteApi.addTrackToCrate(crate.id, trackId));
-    toast(`Added to ${crate.name}`);
+  const handleTogglePlaylistTrack = async (
+    playlist: PlaylistNode,
+    trackId: number,
+    shouldInclude: boolean
+  ) => {
+    if (shouldInclude) {
+      setPlaylists(await FerriteApi.addTrackToCrate(playlist.id, trackId));
+      toast(`Added to ${playlist.name}`);
+    } else {
+      setPlaylists(await FerriteApi.removeTrackFromCrate(playlist.id, trackId));
+      toast(`Removed from ${playlist.name}`);
+    }
+  };
+
+  const handlePickLocalAudioFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0) return;
+    try {
+      let latest: Track | null = null;
+      for (const file of files) {
+        latest = await FerriteApi.importBrowserAudioFile(file);
+      }
+      const fresh = await FerriteApi.bootstrap();
+      setTracks(fresh.tracks);
+      if (latest) await selectTrackForDeck(latest.id);
+      setShowImportDialog(false);
+      toast.success(
+        files.length === 1 ? `Added “${files[0].name}”` : `Added ${files.length} songs`
+      );
+    } catch (err) {
+      toast.error(String(err));
+    }
   };
 
   const handleImportAudio = async (e: React.FormEvent) => {
@@ -537,7 +587,7 @@ export const App: React.FC = () => {
       await selectTrackForDeck(tr.id);
       setImportAudioInput("");
       setShowImportDialog(false);
-      toast.success(`Added "${tr.title}"`);
+      toast.success(`Added “${tr.title}”`);
     } catch (err) {
       toast.error(String(err));
     }
@@ -547,13 +597,13 @@ export const App: React.FC = () => {
     e.preventDefault();
     if (!importXmlInput.trim()) return;
     try {
-      const [trackCount, crateCount] = await FerriteApi.importRekordboxXml(importXmlInput);
+      const [trackCount, playlistCount] = await FerriteApi.importRekordboxXml(importXmlInput);
       const fresh = await FerriteApi.bootstrap();
       setTracks(fresh.tracks);
       setPlaylists(fresh.playlists);
       setImportXmlInput("");
       setShowImportDialog(false);
-      toast.success(`Imported ${trackCount} tracks and ${crateCount} crates`);
+      toast.success(`Imported ${trackCount} songs and ${playlistCount} playlists`);
     } catch (err) {
       toast.error(String(err));
     }
@@ -561,320 +611,476 @@ export const App: React.FC = () => {
 
   const effectiveBpm = activeTrack ? activeTrack.bpm * (1 + pitchPct / 100) : null;
   const activeKeyInfo = activeTrack?.key ? CAMELOT_MAP[activeTrack.key.id] : null;
-  const crates = playlists.filter((p) => !p.is_folder);
-  const selectedCrate = crates.find((p) => p.id === selectedPlaylistId);
+  const userPlaylists = playlists.filter((p) => !p.is_folder);
+  const selectedPlaylist = userPlaylists.find((p) => p.id === selectedPlaylistId);
   const isFiltered = harmonicOnly || searchQuery.trim() !== "";
+
+  // Group playlists cleanly into folders + top-level playlists for unmistakable sidebar hierarchy.
+  const folders = useMemo(() => playlists.filter((p) => p.is_folder), [playlists]);
+  const rootPlaylists = useMemo(
+    () => playlists.filter((p) => !p.is_folder && p.parent_id === 0),
+    [playlists]
+  );
 
   return (
     <MotionConfig reducedMotion="user">
       <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
-        {/* SIDEBAR */}
-        <aside className="flex w-[200px] shrink-0 flex-col border-r border-border bg-sidebar select-none">
-          <div className="flex h-12 shrink-0 items-center gap-2 pr-2.5 pl-4">
-            <span className="text-[15px] font-semibold tracking-tight">ferrite</span>
-            <span className="led mt-1 size-1" />
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
-              className="ml-auto grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            >
-              {isDark ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
-            </button>
+        {/* ZONE 1 — LEFT NAVIGATION & USB SIDEBAR */}
+        <aside className="flex w-[216px] shrink-0 flex-col border-e border-border bg-sidebar lg:w-[244px]">
+          {/* App Brand & Theme Toggle */}
+          <div className="flex h-12 shrink-0 items-center justify-between px-4">
+            <div className="flex items-center gap-2">
+              <span className="text-[0.9375rem] leading-none font-semibold tracking-[-0.02em]">
+                Ferrite
+              </span>
+              <span className="led size-1.5" aria-hidden />
+            </div>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
+                  className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  {isDark ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right">
+                {isDark ? "Light theme" : "Dark theme"}
+              </TooltipContent>
+            </Tooltip>
           </div>
 
-          <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto pt-1 pb-4">
-            <NavItem
-              label="Collection"
-              count={tracks.length}
-              active={selectedPlaylistId === null}
-              onSelect={() => setSelectedPlaylistId(null)}
-            />
-
-            <div className="mt-5 flex h-7 items-center justify-between pr-2.5 pl-4">
-              <span className="text-[11px] font-medium text-muted-foreground">Crates</span>
-              <Popover open={cratePopoverOpen} onOpenChange={setCratePopoverOpen}>
-                <PopoverTrigger asChild>
-                  <button
-                    type="button"
-                    className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                    aria-label="Create crate"
-                  >
-                    <Plus className="size-3.5" />
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent side="right" align="start" className="w-56">
-                  <form onSubmit={handleCreateCrate} className="flex flex-col gap-2.5">
-                    <label htmlFor="new-crate" className="text-xs font-medium">
-                      New crate
-                    </label>
-                    <Input
-                      id="new-crate"
-                      autoFocus
-                      placeholder="Closing set"
-                      value={newCrateName}
-                      onChange={(e) => setNewCrateName(e.target.value)}
-                    />
-                    <Button type="submit" flat size="xs" className="self-end">
-                      Create
-                    </Button>
-                  </form>
-                </PopoverContent>
-              </Popover>
+          <nav
+            aria-label="Music library"
+            className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-2.5 pt-2 pb-5"
+          >
+            {/* Segment A: Library */}
+            <div className="flex flex-col gap-1">
+              <div className="type-overline px-2.5 pb-1">Library</div>
+              <NavItem
+                icon={<Disc3 className="size-4" />}
+                label="All songs"
+                count={tracks.length}
+                active={selectedPlaylistId === null}
+                onSelect={() => setSelectedPlaylistId(null)}
+              />
             </div>
 
-            {playlists.map((pl) =>
-              pl.is_folder ? (
-                <div
-                  key={pl.id}
-                  className="flex h-7 items-center truncate px-4 text-[11px] text-muted-foreground/80"
-                >
-                  {pl.name}
-                </div>
-              ) : (
+            {/* Segment B: Playlists & Folders */}
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between px-2.5 pb-1">
+                <span className="type-overline">Playlists</span>
+                <Popover open={cratePopoverOpen} onOpenChange={setCratePopoverOpen}>
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      className="inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                      aria-label="Create new playlist"
+                    >
+                      <Plus className="size-3" />
+                      <span>New</span>
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent side="right" align="start" className="w-60 p-3.5">
+                    <form onSubmit={handleCreatePlaylist} className="flex flex-col gap-3">
+                      <label htmlFor="new-playlist" className="type-body font-semibold">
+                        New playlist
+                      </label>
+                      <Input
+                        id="new-playlist"
+                        autoFocus
+                        placeholder="Warmup set"
+                        value={newCrateName}
+                        onChange={(e) => setNewCrateName(e.target.value)}
+                        className="text-base sm:text-[0.875rem]"
+                      />
+                      <div className="flex justify-end gap-1.5">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => setCratePopoverOpen(false)}
+                        >
+                          Cancel
+                        </Button>
+                        <Button type="submit" flat size="xs">
+                          Create playlist
+                        </Button>
+                      </div>
+                    </form>
+                  </PopoverContent>
+                </Popover>
+              </div>
+
+              {folders.map((folder) => {
+                const isCollapsed = Boolean(collapsedFolders[folder.id]);
+                const children = playlists.filter(
+                  (p) => !p.is_folder && p.parent_id === folder.id
+                );
+                return (
+                  <div key={folder.id} className="flex flex-col gap-0.5">
+                    <button
+                      type="button"
+                      aria-expanded={!isCollapsed}
+                      onClick={() =>
+                        setCollapsedFolders((prev) => ({
+                          ...prev,
+                          [folder.id]: !prev[folder.id],
+                        }))
+                      }
+                      className="type-caption flex h-7 w-full items-center gap-1.5 rounded-lg px-2 font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent/45 hover:text-foreground"
+                    >
+                      <ChevronRight
+                        className={cn(
+                          "size-3.5 shrink-0 transition-transform duration-150",
+                          !isCollapsed && "rotate-90"
+                        )}
+                      />
+                      <Folder className="size-3.5 shrink-0" />
+                      <span className="truncate text-start" title={folder.name}>
+                        {folder.name}
+                      </span>
+                    </button>
+
+                    {!isCollapsed && children.length > 0 && (
+                      <div className="ms-3.5 flex flex-col gap-0.5 border-s border-border ps-2">
+                        {children.map((pl) => (
+                          <NavItem
+                            key={pl.id}
+                            icon={<ListMusic className="size-3.5" />}
+                            label={pl.name}
+                            count={pl.track_ids.length}
+                            active={selectedPlaylistId === pl.id}
+                            onSelect={() => setSelectedPlaylistId(pl.id)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {rootPlaylists.map((pl) => (
                 <NavItem
                   key={pl.id}
+                  icon={<ListMusic className="size-3.5" />}
                   label={pl.name}
                   count={pl.track_ids.length}
                   active={selectedPlaylistId === pl.id}
                   onSelect={() => setSelectedPlaylistId(pl.id)}
                 />
-              )
-            )}
+              ))}
+            </div>
           </nav>
 
-          <div className="shrink-0 border-t border-border py-2.5">
-            <div className="flex h-6 items-center px-4 text-[11px] font-medium text-muted-foreground">
-              Drives
-            </div>
-            {usbVolumes.length === 0 && (
-              <div className="flex h-7 items-center px-4 text-xs text-muted-foreground">
-                None connected
+          {/* Segment C: Connected USB Drives Dock */}
+          <div className="shrink-0 border-t border-border bg-card/45 px-2.5 py-3">
+            <div className="type-overline px-2.5 pb-1.5">USB drives</div>
+            {usbVolumes.length === 0 ? (
+              <p className="type-caption px-2.5 py-1.5 text-muted-foreground">
+                Plug in a USB drive to export
+              </p>
+            ) : (
+              <div className="flex flex-col gap-1">
+                {usbVolumes.map((vol) => (
+                  <button
+                    key={vol.path}
+                    type="button"
+                    onClick={() => void openUsbSyncForVolume(vol)}
+                    className="type-caption group flex h-8 w-full items-center gap-2 rounded-lg px-2.5 font-medium text-foreground transition-colors hover:bg-sidebar-accent"
+                  >
+                    <HardDrive className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" />
+                    <span className="size-1.5 shrink-0 rounded-full bg-success" aria-hidden />
+                    <span className="flex-1 truncate text-start" title={vol.name}>
+                      {vol.name}
+                    </span>
+                    <span className="text-xs font-medium text-muted-foreground transition-colors group-hover:text-foreground">
+                      Export
+                    </span>
+                  </button>
+                ))}
               </div>
             )}
-            {usbVolumes.map((vol) => (
-              <button
-                key={vol.path}
-                type="button"
-                onClick={() => void openUsbSyncForVolume(vol)}
-                className="group flex h-7 w-full items-center gap-2 px-4 text-xs font-medium text-sidebar-foreground transition-colors hover:text-foreground"
-              >
-                <span className="flex-1 truncate text-start">{vol.name}</span>
-                <span className="text-[11px] opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-                  Sync
-                </span>
-              </button>
-            ))}
           </div>
         </aside>
 
+        {/* MAIN STUDIO WORKSPACE */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {/* DECK */}
-          <section className="flex shrink-0 flex-col gap-3 border-b border-border bg-card px-4 pt-3 pb-3">
-            <div className="flex items-end justify-between gap-6">
-              <div className="min-w-0">
-                <h1 className="truncate text-[15px] leading-5 font-semibold tracking-tight">
-                  {activeTrack?.title ?? "Select a track"}
+          {/* ZONE 2 — PLAYER, WAVEFORM & PREP CONTROLS */}
+          <section
+            aria-label="Track player"
+            className="flex shrink-0 flex-col gap-3.5 border-b border-border bg-card px-5 pt-4 pb-3.5"
+          >
+            {/* Row 1: Song Identity (Left) vs Segmented Labeled Readouts (Right) */}
+            <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+              <div className="min-w-0 flex-1">
+                <h1 className="type-title truncate" title={activeTrack?.title}>
+                  {activeTrack?.title ?? "Choose a song below"}
                 </h1>
-                <p className="truncate text-xs leading-4 text-muted-foreground">
+                <p className="type-caption truncate text-muted-foreground">
                   {activeTrack
                     ? [activeTrack.artist, activeTrack.label].filter(Boolean).join(" · ")
-                    : "Nothing on the deck"}
+                    : "Click any song in your library to preview and set jump points"}
                 </p>
               </div>
 
-              <div className="flex shrink-0 items-baseline gap-4 leading-none whitespace-nowrap tabular-nums">
-                <span className="text-[13px] font-medium">
-                  {effectiveBpm === null ? "–" : effectiveBpm.toFixed(2)}
-                  <span className="ml-1 text-[11px] text-muted-foreground">BPM</span>
-                </span>
+              <div className="flex shrink-0 items-end gap-5 tabular-nums">
+                <div className="flex flex-col items-end gap-0.5">
+                  <span className="type-overline">Tempo</span>
+                  <span className="text-[0.9375rem] leading-none font-semibold">
+                    {effectiveBpm === null ? "–" : effectiveBpm.toFixed(1)}
+                    <span className="ms-1 text-xs font-normal text-muted-foreground">BPM</span>
+                  </span>
+                </div>
+
                 {activeKeyInfo && (
-                  <span className="text-[13px] font-medium">{activeKeyInfo.camelot}</span>
+                  <>
+                    <div className="h-7 w-px bg-border" aria-hidden />
+                    <div className="flex flex-col items-end gap-0.5">
+                      <span className="type-overline">Key</span>
+                      <span className="text-[0.9375rem] leading-none font-semibold">
+                        {activeKeyInfo.camelot}
+                        <span className="ms-1.5 text-xs font-normal text-muted-foreground">
+                          {activeKeyInfo.classic}
+                        </span>
+                      </span>
+                    </div>
+                  </>
                 )}
-                {/* The playback clock owns the text of these two. */}
-                <span ref={remainingRef} className="text-[13px] text-muted-foreground" />
-                <span
-                  ref={timecodeRef}
-                  className="font-[family-name:var(--font-code)] text-[26px] tracking-[-0.04em]"
-                />
+
+                <div className="h-7 w-px bg-border" aria-hidden />
+
+                <div className="flex flex-col items-end gap-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="type-overline">Time</span>
+                    <span
+                      ref={remainingRef}
+                      className="text-[0.75rem] leading-none text-muted-foreground"
+                    />
+                  </div>
+                  <span ref={timecodeRef} className="type-timecode" />
+                </div>
               </div>
             </div>
 
-            <div className="oled flex h-[182px]">
+            {/* Row 2: Recessed OLED Waveform & Platter Display */}
+            <div className="oled flex h-[172px]">
               <WebGpuWaveform track={activeTrack} clock={deck.clock} activeLoop={activeLoop} />
               <JogRing track={activeTrack} clock={deck.clock} />
             </div>
 
-            {/* INSTRUMENT STRIP: every item is fixed width, so the row never wraps. */}
-            <div className="flex items-center gap-3">
-              <div className="keywell">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Key
-                      pressed={isPlaying}
-                      disabled={!activeTrack}
-                      onClick={togglePlay}
-                      aria-label="Play"
-                      className="w-10"
-                    >
-                      {isPlaying ? (
-                        <Pause className="size-3 fill-current" />
-                      ) : (
-                        <Play className="size-3 fill-current" />
-                      )}
-                      {isPlaying && <span className="led absolute top-1 right-1 size-[3px]" />}
-                    </Key>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    Play or pause <Kbd size="sm">Space</Kbd>
-                  </TooltipContent>
-                </Tooltip>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Key disabled={!activeTrack} onClick={returnToCue} className="w-10">
-                      Cue
-                    </Key>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    Return to first beat <Kbd size="sm">C</Kbd>
-                  </TooltipContent>
-                </Tooltip>
+            {/* Row 3: Plain-English Segmented Controls (wraps cleanly on narrow split panes — zero clipping) */}
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              {/* Group 1: Playback & Speed */}
+              <div className="flex items-center gap-3">
+                <div className="keywell" role="group" aria-label="Playback">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Key
+                        pressed={isPlaying}
+                        disabled={!activeTrack}
+                        onClick={togglePlay}
+                        className="w-[74px] px-2.5"
+                      >
+                        {isPlaying ? (
+                          <Pause className="size-3 fill-current" />
+                        ) : (
+                          <Play className="size-3 fill-current" />
+                        )}
+                        <span>{isPlaying ? "Pause" : "Play"}</span>
+                      </Key>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      Play or pause <Kbd size="sm">Space</Kbd>
+                    </TooltipContent>
+                  </Tooltip>
+
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Key
+                        disabled={!activeTrack}
+                        onClick={returnToStart}
+                        className="px-2.5"
+                      >
+                        <RotateCcw className="size-3" />
+                        <span>Start</span>
+                      </Key>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      Jump back to first beat <Kbd size="sm">C</Kbd>
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
+
+                <div className="hidden items-center gap-2 sm:flex">
+                  <span className="type-overline">Speed</span>
+                  <input
+                    type="range"
+                    aria-label="Playback speed"
+                    min={-8}
+                    max={8}
+                    step={0.1}
+                    value={pitchPct}
+                    onChange={(e) => setPitchPct(Number(e.target.value))}
+                    onDoubleClick={() => setPitchPct(0)}
+                    className="pitch w-16"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setPitchPct(0)}
+                    title="Reset speed to 0%"
+                    className={cn(
+                      "w-11 text-end text-xs font-medium tabular-nums transition-colors hover:text-foreground",
+                      pitchPct === 0 ? "text-muted-foreground" : "text-phosphor-ink"
+                    )}
+                  >
+                    {pitchPct > 0 ? "+" : ""}
+                    {pitchPct.toFixed(1)}%
+                  </button>
+                </div>
               </div>
 
-              <div className="flex w-[104px] shrink-0 items-center gap-2">
-                <input
-                  type="range"
-                  aria-label="Pitch"
-                  min={-8}
-                  max={8}
-                  step={0.1}
-                  value={pitchPct}
-                  onChange={(e) => setPitchPct(Number(e.target.value))}
-                  className="pitch min-w-0 flex-1"
-                />
-                <button
-                  type="button"
-                  onClick={() => setPitchPct(0)}
-                  aria-label="Reset pitch"
-                  className={cn(
-                    "w-10 shrink-0 text-end text-[11px] font-medium tabular-nums transition-colors hover:text-foreground",
-                    pitchPct === 0 ? "text-muted-foreground" : "text-phosphor-ink"
-                  )}
-                >
-                  {pitchPct > 0 ? "+" : ""}
-                  {pitchPct.toFixed(1)}%
-                </button>
+              {/* Group 2: Saved Jump Points A–H */}
+              <div className="flex items-center gap-2">
+                <span className="type-overline hidden xl:inline">Jump points</span>
+                <div className="keywell" role="group" aria-label="Saved jump points">
+                  {HOT_CUE_PADS.map((pad) => {
+                    const letter = String.fromCharCode(64 + pad);
+                    const cue = activeTrack?.cues.find((c) => c.hot_cue === pad);
+                    return (
+                      <Tooltip key={pad}>
+                        <TooltipTrigger asChild>
+                          <Key
+                            disabled={!activeTrack}
+                            aria-label={
+                              cue ? `Jump to point ${letter}` : `Save jump point ${letter}`
+                            }
+                            onClick={(e) => void handleHotCuePad(pad, e.shiftKey)}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              void handleHotCuePad(pad, true);
+                            }}
+                            className={cn(
+                              "w-7 lg:w-8",
+                              cue ? "text-phosphor-ink" : "text-key-idle"
+                            )}
+                          >
+                            {letter}
+                            {cue && (
+                              <span className="led absolute top-[3px] left-1/2 size-[3px] -translate-x-1/2" />
+                            )}
+                          </Key>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          {cue
+                            ? `Jump to ${cue.comment || `point ${letter}`} (${formatTimecode(cue.time_ms)}) · Right-click to clear`
+                            : `Save jump point ${letter} here`}{" "}
+                          <Kbd size="sm">{pad}</Kbd>
+                        </TooltipContent>
+                      </Tooltip>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div className="keywell" role="group" aria-label="Hot cues">
-                {HOT_CUE_PADS.map((pad) => {
-                  const letter = String.fromCharCode(64 + pad);
-                  const cue = activeTrack?.cues.find((c) => c.hot_cue === pad);
-                  return (
-                    <Tooltip key={pad}>
-                      <TooltipTrigger asChild>
-                        <Key
-                          disabled={!activeTrack}
-                          aria-label={cue ? `Jump to cue ${letter}` : `Set cue ${letter}`}
-                          onClick={(e) => void handleHotCuePad(pad, e.shiftKey)}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            void handleHotCuePad(pad, true);
-                          }}
-                          className={cn(
-                            "w-[26px] lg:w-8 xl:w-9",
-                            cue ? "text-phosphor-ink" : "text-key-idle"
-                          )}
-                        >
-                          {letter}
-                          {cue && (
-                            <span className="led absolute top-[3px] left-1/2 size-[3px] -translate-x-1/2" />
-                          )}
-                        </Key>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        {cue
-                          ? `${cue.comment || `Cue ${letter}`} at ${formatTimecode(cue.time_ms)}. Shift-click clears`
-                          : `Set cue ${letter}`}
-                        <Kbd size="sm">{pad}</Kbd>
-                      </TooltipContent>
-                    </Tooltip>
-                  );
-                })}
-              </div>
-
-              <div className="keywell ml-auto">
+              {/* Group 3: Loop, Bookmark & Beat Alignment */}
+              <div className="keywell" role="group" aria-label="Loop and beat tools">
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Key
                       pressed={activeLoop !== null}
                       disabled={!activeTrack}
-                      onClick={() => void handleSetMemoryOrLoop(true)}
-                      className="w-11"
+                      onClick={() => void handleSetBookmarkOrLoop(true)}
+                      className="px-2.5"
                     >
-                      Loop
+                      {activeLoop ? "Exit loop" : "Loop 4 beats"}
                     </Key>
                   </TooltipTrigger>
                   <TooltipContent>
-                    {activeLoop ? "Exit loop" : "4-beat loop"} <Kbd size="sm">L</Kbd>
+                    Repeat a 4-beat section <Kbd size="sm">L</Kbd>
                   </TooltipContent>
                 </Tooltip>
+
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Key
                       disabled={!activeTrack}
-                      onClick={() => void handleSetMemoryOrLoop(false)}
-                      className="w-10"
+                      onClick={() => void handleSetBookmarkOrLoop(false)}
+                      className="px-2.5"
                     >
-                      Mem
+                      Bookmark
                     </Key>
                   </TooltipTrigger>
-                  <TooltipContent>Save memory cue</TooltipContent>
+                  <TooltipContent>Save a visual marker on the timeline</TooltipContent>
                 </Tooltip>
+
                 <Popover>
                   <PopoverTrigger asChild>
-                    <Key disabled={!activeTrack} className="w-10">
-                      Grid
+                    <Key disabled={!activeTrack} className="px-2.5">
+                      Beat sync
                     </Key>
                   </PopoverTrigger>
-                  <PopoverContent align="end" className="w-52">
-                    <div className="flex flex-col gap-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium">Snap to beat</span>
+                  <PopoverContent align="end" className="w-64 p-4">
+                    <div className="flex flex-col gap-3.5">
+                      <div className="flex flex-col gap-0.5">
+                        <div className="type-body font-semibold">Beat alignment</div>
+                        <p className="type-caption text-muted-foreground">
+                          Line up the beat markers if a song’s intro drifts.
+                        </p>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 border-y border-border py-2.5">
+                        <span className="type-caption font-medium">Snap jump points to beat</span>
                         <Switch
-                          aria-label="Snap to beat"
+                          aria-label="Snap jump points to beat"
                           checked={quantizeSnap}
                           onCheckedChange={setQuantizeSnap}
                           className="data-[on=true]:bg-phosphor"
                         />
                       </div>
-                      <div className="keywell">
-                        <Key
-                          className="flex-1"
-                          onClick={() => void handleBeatGridAdjust("slip-left")}
-                        >
-                          −5 ms
-                        </Key>
-                        <Key
-                          className="flex-1"
-                          onClick={() => void handleBeatGridAdjust("set-here")}
-                        >
-                          Set 1.1
-                        </Key>
-                        <Key
-                          className="flex-1"
-                          onClick={() => void handleBeatGridAdjust("slip-right")}
-                        >
-                          +5 ms
-                        </Key>
+
+                      <div className="flex flex-col gap-1.5">
+                        <span className="type-overline">Shift beat markers</span>
+                        <div className="keywell w-full">
+                          <Key
+                            className="flex-1"
+                            onClick={() => void handleBeatGridAdjust("slip-left")}
+                          >
+                            ← Earlier
+                          </Key>
+                          <Key
+                            className="flex-1"
+                            onClick={() => void handleBeatGridAdjust("set-here")}
+                          >
+                            Beat 1 here
+                          </Key>
+                          <Key
+                            className="flex-1"
+                            onClick={() => void handleBeatGridAdjust("slip-right")}
+                          >
+                            Later →
+                          </Key>
+                        </div>
                       </div>
-                      <div className="keywell">
-                        <Key className="flex-1" onClick={() => void handleBeatGridAdjust("half")}>
-                          ÷2 BPM
-                        </Key>
-                        <Key className="flex-1" onClick={() => void handleBeatGridAdjust("double")}>
-                          ×2 BPM
-                        </Key>
+
+                      <div className="flex flex-col gap-1.5">
+                        <span className="type-overline">Fix detected tempo</span>
+                        <div className="keywell w-full">
+                          <Key
+                            className="flex-1"
+                            onClick={() => void handleBeatGridAdjust("half")}
+                          >
+                            Half speed
+                          </Key>
+                          <Key
+                            className="flex-1"
+                            onClick={() => void handleBeatGridAdjust("double")}
+                          >
+                            Double speed
+                          </Key>
+                        </div>
                       </div>
                     </div>
                   </PopoverContent>
@@ -883,101 +1089,151 @@ export const App: React.FC = () => {
             </div>
           </section>
 
-          {/* TRACK TABLE */}
-          <main className="flex min-h-0 flex-1 flex-col">
-            <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-4">
-              <div className="relative w-full max-w-[240px]">
-                <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  ref={searchInputRef}
-                  type="search"
-                  aria-label="Search tracks"
-                  placeholder={selectedCrate ? `Search ${selectedCrate.name}` : "Search"}
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="h-7 border-transparent bg-well ps-7 text-[13px] md:text-[13px] dark:bg-well"
-                />
-              </div>
-              <div className="keywell">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Key
-                      pressed={harmonicOnly}
-                      disabled={!activeKeyInfo}
-                      onClick={() => setHarmonicOnly((v) => !v)}
-                      className="h-6 px-2.5"
+          {/* ZONE 3 — SONG COLLECTION & PLAYLIST TABLE */}
+          <main className="flex min-h-0 flex-1 flex-col bg-background">
+            {/* Clear Wayfinding View Title + Filter & Export Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3">
+              <div className="flex min-w-0 flex-wrap items-center gap-3">
+                <div className="flex items-baseline gap-2 pe-1">
+                  <h2 className="type-title truncate">
+                    {selectedPlaylist ? selectedPlaylist.name : "All songs"}
+                  </h2>
+                  <span className="type-caption text-muted-foreground tabular-nums">
+                    {visibleTracks.length} {visibleTracks.length === 1 ? "song" : "songs"}
+                  </span>
+                </div>
+
+                <div className="relative w-52 sm:w-64">
+                  <Search className="pointer-events-none absolute top-1/2 start-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    ref={searchInputRef}
+                    type="search"
+                    aria-label="Search songs"
+                    placeholder="Search title, artist, or key…"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="h-8 border-transparent bg-well ps-8 pe-7 text-base sm:text-[0.875rem] dark:bg-well"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={() => setSearchQuery("")}
+                      className="absolute top-1/2 end-2 grid size-4 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:text-foreground"
                     >
-                      Harmonic
-                    </Key>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    {activeKeyInfo
-                      ? `Only keys that mix with ${activeKeyInfo.camelot}`
-                      : "Load a track with a key first"}
-                  </TooltipContent>
-                </Tooltip>
+                      <X className="size-3" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="keywell">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Key
+                        pressed={harmonicOnly}
+                        disabled={!activeKeyInfo}
+                        onClick={() => setHarmonicOnly((v) => !v)}
+                        className="px-3"
+                      >
+                        {harmonicOnly && activeKeyInfo
+                          ? `Matching keys · ${activeKeyInfo.camelot}`
+                          : "Matching keys"}
+                      </Key>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {activeKeyInfo
+                        ? `Only show songs that blend smoothly in key with ${activeKeyInfo.camelot} (${activeKeyInfo.classic})`
+                        : "Select a song first to filter by matching musical key"}
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
               </div>
 
-              <div className="ml-auto flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-2">
                 <Button
-                  variant="ghost"
+                  variant="outline"
+                  flat
                   size="sm"
-                  className="h-7 px-2.5 text-xs"
+                  className="h-8 px-3 text-[0.8125rem]"
                   onClick={() => setShowImportDialog(true)}
                 >
-                  Add tracks
+                  Add music
                 </Button>
                 <Button
                   flat
                   size="sm"
-                  className="h-7 px-2.5 text-xs"
+                  className="h-8 px-3.5 text-[0.8125rem]"
                   onClick={() => void openUsbSyncForVolume()}
                 >
-                  Sync USB
+                  Export to USB
                 </Button>
               </div>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            {/* Song Table */}
+            <div className="min-h-0 flex-1 overflow-y-auto scroll-pt-9 overscroll-contain">
               {visibleTracks.length === 0 ? (
-                <div className="flex h-40 flex-col items-center justify-center gap-2 text-[13px] text-muted-foreground">
-                  <p>
+                <div className="flex h-48 flex-col items-center justify-center gap-2 px-6 text-center">
+                  <p className="type-body font-medium text-foreground">
                     {isFiltered
-                      ? "No tracks match"
-                      : selectedCrate
-                        ? "This crate is empty"
-                        : "No tracks yet"}
+                      ? `No songs match “${searchQuery.trim() || "matching keys"}”`
+                      : selectedPlaylist
+                        ? `“${selectedPlaylist.name}” has no songs yet`
+                        : "Your library is empty"}
                   </p>
-                  {isFiltered && (
+                  <p className="type-caption max-w-sm text-muted-foreground">
+                    {isFiltered
+                      ? "Try clearing your search or turning off the key filter to see all songs."
+                      : selectedPlaylist
+                        ? "Open any song’s menu in All songs to add it to this playlist."
+                        : "Add audio files from your Mac or import your Rekordbox playlists."}
+                  </p>
+                  {isFiltered ? (
                     <Button
-                      variant="ghost"
+                      variant="outline"
+                      flat
                       size="xs"
+                      className="mt-1"
                       onClick={() => {
                         setSearchQuery("");
                         setHarmonicOnly(false);
                       }}
                     >
-                      Clear filters
+                      Show all songs
                     </Button>
-                  )}
+                  ) : selectedPlaylist ? (
+                    <Button
+                      variant="outline"
+                      flat
+                      size="xs"
+                      className="mt-1"
+                      onClick={() => setSelectedPlaylistId(null)}
+                    >
+                      Browse all songs
+                    </Button>
+                  ) : null}
                 </div>
               ) : (
-                <table className="w-full table-fixed border-collapse text-[13px]">
-                  <thead className="sticky top-0 z-10 bg-background">
-                    <tr className="h-8 text-[11px] text-muted-foreground [&>th]:font-medium">
-                      <th className="w-11 pr-2 pl-4 text-start">#</th>
-                      <th className="px-2 text-start">Title</th>
-                      <th className="w-[26%] px-2 text-start">Artist</th>
-                      <th className="w-16 px-2 text-end">BPM</th>
-                      <th className="w-16 px-2 pl-5 text-start">Key</th>
-                      <th className="w-14 px-2 text-end">Time</th>
-                      <th className="w-12 pr-4" aria-label="Actions" />
+                <table className="w-full table-fixed border-collapse">
+                  <thead className="sticky top-0 z-10 border-b border-border bg-background/95 backdrop-blur-xs">
+                    <tr className="h-9">
+                      <th className="type-overline w-12 ps-5 pe-2 text-start">#</th>
+                      <th className="type-overline px-2.5 text-start">Song</th>
+                      <th className="type-overline hidden w-[26%] px-2.5 text-start md:table-cell">
+                        Artist
+                      </th>
+                      <th className="type-overline w-20 px-2.5 text-end">Tempo</th>
+                      <th className="type-overline w-24 ps-4 pe-2.5 text-start">Key</th>
+                      <th className="type-overline hidden w-16 px-2.5 text-end sm:table-cell">
+                        Length
+                      </th>
+                      <th className="type-overline w-14 ps-2 pe-5 text-end">Menu</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody className="divide-y divide-border">
                     {visibleTracks.map((tr, idx) => {
                       const isLoaded = activeTrack?.id === tr.id;
-                      const camelot = tr.key ? CAMELOT_MAP[tr.key.id]?.camelot : undefined;
+                      const keyEntry = tr.key ? CAMELOT_MAP[tr.key.id] : undefined;
                       const isHarmonic =
                         !isLoaded && isHarmonicCamelotMatch(tr.key?.id, activeTrack?.key?.id);
 
@@ -986,98 +1242,171 @@ export const App: React.FC = () => {
                           key={tr.id}
                           onClick={() => void selectTrackForDeck(tr.id)}
                           className={cn(
-                            "group/row h-9 border-t border-border transition-colors duration-100",
-                            isLoaded ? "bg-foreground/[0.045]" : "hover:bg-foreground/[0.025]"
+                            "group/row h-11 cursor-pointer transition-colors duration-100",
+                            isLoaded ? "bg-foreground/[0.05]" : "hover:bg-foreground/[0.025]"
                           )}
                         >
-                          <td className="pr-2 pl-4 text-[11px] text-muted-foreground tabular-nums">
+                          <td className="ps-5 pe-2 text-xs text-muted-foreground tabular-nums">
                             {isLoaded ? (
-                              <span className="led block size-[5px]" aria-label="On deck" />
+                              <span
+                                className="led block size-[6px]"
+                                aria-label="Loaded on player"
+                              />
                             ) : (
                               idx + 1
                             )}
                           </td>
-                          <td className="truncate px-2 font-medium" title={tr.title}>
-                            {tr.title}
+
+                          <td className="px-2.5" title={tr.title}>
+                            <div className="type-body truncate font-medium text-foreground">
+                              {tr.title}
+                            </div>
+                            <div className="truncate text-xs text-muted-foreground md:hidden">
+                              {tr.artist}
+                            </div>
                           </td>
-                          <td className="truncate px-2 text-muted-foreground" title={tr.artist}>
-                            {tr.artist}
+
+                          <td
+                            className="hidden truncate px-2.5 md:table-cell"
+                            title={tr.artist}
+                          >
+                            <span className="type-caption text-muted-foreground">{tr.artist}</span>
                           </td>
-                          <td className="px-2 text-end tabular-nums">{tr.bpm.toFixed(1)}</td>
-                          <td className="px-2 pl-5 tabular-nums">
-                            <span
-                              className={cn(
-                                "inline-flex items-center gap-1.5",
-                                !isLoaded && !isHarmonic && "text-muted-foreground"
-                              )}
-                            >
-                              {camelot ?? "–"}
-                              {isHarmonic && (
-                                <span
-                                  className="size-1 rounded-full bg-success"
-                                  title="Mixes with the loaded track"
-                                />
-                              )}
-                            </span>
+
+                          <td className="type-body px-2.5 text-end font-medium tabular-nums">
+                            {tr.bpm.toFixed(1)}
                           </td>
-                          <td className="px-2 text-end text-muted-foreground tabular-nums">
+
+                          <td className="type-caption ps-4 pe-2.5 tabular-nums">
+                            {keyEntry ? (
+                              <span
+                                title={
+                                  isHarmonic
+                                    ? `${keyEntry.camelot} (${keyEntry.classic}) — blends smoothly in key`
+                                    : `${keyEntry.camelot} (${keyEntry.classic})`
+                                }
+                                className={cn(
+                                  "inline-flex items-center gap-1.5",
+                                  isLoaded || isHarmonic
+                                    ? "font-medium text-foreground"
+                                    : "text-muted-foreground"
+                                )}
+                              >
+                                <span>{keyEntry.camelot}</span>
+                                <span className="text-xs text-muted-foreground/80">
+                                  {keyEntry.classic}
+                                </span>
+                                {isHarmonic && (
+                                  <span
+                                    className="size-1.5 shrink-0 rounded-full bg-success"
+                                    aria-label="Matches current song key"
+                                  />
+                                )}
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground">–</span>
+                            )}
+                          </td>
+
+                          <td className="type-caption hidden px-2.5 text-end text-muted-foreground tabular-nums sm:table-cell">
                             {formatDurationShort(tr.duration_secs)}
                           </td>
-                          <td className="pr-4 text-end" onClick={(e) => e.stopPropagation()}>
+
+                          <td className="ps-2 pe-5 text-end" onClick={(e) => e.stopPropagation()}>
                             <DropdownMenu>
                               <DropdownMenuTrigger asChild>
-                                <Button
-                                  variant="ghost"
-                                  size="icon-xs"
-                                  className="text-muted-foreground/50 group-hover/row:text-foreground aria-expanded:text-foreground"
-                                  aria-label={`Actions for ${tr.title}`}
+                                <button
+                                  type="button"
+                                  aria-label={`Options for ${tr.title}`}
+                                  className="inline-grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground aria-expanded:bg-foreground/[0.08] aria-expanded:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                                 >
-                                  <MoreHorizontal className="size-3.5" />
-                                </Button>
+                                  <MoreHorizontal className="size-4" />
+                                </button>
                               </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end" className="w-52">
-                                <DropdownMenuItem onClick={() => void selectTrackForDeck(tr.id)}>
-                                  Load to deck
+                              <DropdownMenuContent align="end" className="w-60">
+                                <div className="px-2.5 pt-1.5 pb-1">
+                                  <div className="type-caption truncate font-semibold text-foreground">
+                                    {tr.title}
+                                  </div>
+                                  <div className="truncate text-xs text-muted-foreground">
+                                    {tr.artist}
+                                  </div>
+                                </div>
+
+                                <DropdownMenuSeparator />
+
+                                <DropdownMenuItem
+                                  onClick={() => void selectTrackForDeck(tr.id, true)}
+                                >
+                                  <Play className="size-3.5" />
+                                  <span>Play song</span>
                                 </DropdownMenuItem>
-                                <DropdownMenuSub>
-                                  <DropdownMenuSubTrigger>Rating</DropdownMenuSubTrigger>
-                                  <DropdownMenuSubContent className="min-w-32">
-                                    <DropdownMenuRadioGroup
-                                      value={tr.rating}
-                                      onValueChange={(rating: number) =>
-                                        void handleRate(tr.id, rating)
+
+                                <DropdownMenuSeparator />
+
+                                <DropdownMenuLabel>Playlists</DropdownMenuLabel>
+                                {userPlaylists.map((playlist) => {
+                                  const included = playlist.track_ids.includes(tr.id);
+                                  return (
+                                    <DropdownMenuCheckboxItem
+                                      key={playlist.id}
+                                      checked={included}
+                                      onCheckedChange={(next) =>
+                                        void handleTogglePlaylistTrack(
+                                          playlist,
+                                          tr.id,
+                                          Boolean(next)
+                                        )
                                       }
                                     >
-                                      {RATINGS.map((rating) => (
-                                        <DropdownMenuRadioItem key={rating} value={rating}>
-                                          {rating === 0 ? "None" : "★".repeat(rating)}
-                                        </DropdownMenuRadioItem>
-                                      ))}
-                                    </DropdownMenuRadioGroup>
-                                  </DropdownMenuSubContent>
-                                </DropdownMenuSub>
-                                <DropdownMenuSeparator />
-                                <DropdownMenuLabel>Add to crate</DropdownMenuLabel>
-                                {crates.map((crate) => {
-                                  const alreadyIn = crate.track_ids.includes(tr.id);
-                                  return (
-                                    <DropdownMenuItem
-                                      key={crate.id}
-                                      disabled={alreadyIn}
-                                      onClick={() => void handleAddToCrate(crate, tr.id)}
-                                    >
-                                      <span className="flex-1 truncate">{crate.name}</span>
-                                      {alreadyIn && <Check />}
-                                    </DropdownMenuItem>
+                                      <span className="truncate">{playlist.name}</span>
+                                    </DropdownMenuCheckboxItem>
                                   );
                                 })}
+
+                                <DropdownMenuSeparator />
+
+                                <DropdownMenuLabel>Rating</DropdownMenuLabel>
+                                <div className="flex items-center justify-between px-2.5 py-1.5">
+                                  <div className="flex items-center gap-1">
+                                    {[1, 2, 3, 4, 5].map((star) => (
+                                      <button
+                                        key={star}
+                                        type="button"
+                                        aria-label={`Rate ${star} out of 5`}
+                                        onClick={() =>
+                                          void handleRate(tr.id, tr.rating === star ? 0 : star)
+                                        }
+                                        className="grid size-6 place-items-center rounded text-muted-foreground/40 transition-colors hover:bg-muted hover:text-foreground"
+                                      >
+                                        <Star
+                                          className={cn(
+                                            "size-3.5",
+                                            star <= tr.rating &&
+                                              "fill-phosphor-ink text-phosphor-ink"
+                                          )}
+                                        />
+                                      </button>
+                                    ))}
+                                  </div>
+                                  {tr.rating > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleRate(tr.id, 0)}
+                                      className="text-xs text-muted-foreground hover:text-foreground"
+                                    >
+                                      Clear
+                                    </button>
+                                  )}
+                                </div>
+
                                 {needsCdjConversion(tr) && (
                                   <>
                                     <DropdownMenuSeparator />
-                                    <DropdownMenuLabel>
-                                      {(tr.sample_rate / 1000).toFixed(1)} kHz, {tr.bit_depth}-bit.
-                                      Older CDJs need the 44.1 kHz WAV option when syncing.
-                                    </DropdownMenuLabel>
+                                    <p className="px-2.5 py-1.5 text-xs leading-[1.45] text-pretty text-muted-foreground">
+                                      High-resolution studio file — automatically converted for
+                                      older club players when you export to USB.
+                                    </p>
                                   </>
                                 )}
                               </DropdownMenuContent>
@@ -1093,171 +1422,228 @@ export const App: React.FC = () => {
           </main>
         </div>
 
-        {/* SYNC USB */}
+        {/* EXPORT TO USB DIALOG (Plain English, clean 2-section segmentation) */}
         <Dialog open={showUsbDialog} onOpenChange={setShowUsbDialog}>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Sync USB</DialogTitle>
+              <DialogTitle>Export to USB</DialogTitle>
               <DialogDescription>
-                Writes crates, cues and waveforms for CDJ, XDJ and Opus-Quad players.
+                Copy your playlists, jump points, and waveforms so this USB drive is ready to plug
+                into any DJ player.
               </DialogDescription>
             </DialogHeader>
 
-            {usbVolumes.length === 0 ? (
-              <p className="rounded-lg bg-well px-3 py-4 text-center text-xs text-muted-foreground">
-                No drives found. Plug one in and open this again.
-              </p>
-            ) : (
-              <div
-                role="radiogroup"
-                aria-label="Drive"
-                className="overflow-hidden rounded-lg bg-well shadow-(--well-shadow)"
-              >
-                {usbVolumes.map((v) => {
-                  const selected = usbTarget?.path === v.path;
-                  return (
-                    <button
-                      key={v.path}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      disabled={usbBusy || auditBusy}
-                      onClick={() => chooseUsbTarget(v)}
-                      className="flex h-10 w-full items-center gap-2.5 border-t border-border px-3 text-start transition-colors outline-none first:border-t-0 hover:bg-foreground/[0.03] focus-visible:bg-foreground/[0.05]"
-                    >
-                      <span
-                        className={cn(
-                          "size-1.5 shrink-0 rounded-full",
-                          selected ? "led" : "bg-foreground/15"
-                        )}
-                      />
-                      <span
-                        className={cn(
-                          "text-[13px] font-medium",
-                          !selected && "text-muted-foreground"
-                        )}
+            {/* Section 1: USB Drive Picker */}
+            <div className="flex flex-col gap-2">
+              <span className="type-overline">Choose USB drive</span>
+              {usbVolumes.length === 0 ? (
+                <p className="type-caption rounded-xl bg-well px-3.5 py-4 text-center text-muted-foreground">
+                  No USB drives detected. Plug in a drive and reopen this window.
+                </p>
+              ) : (
+                <div
+                  role="radiogroup"
+                  aria-label="Choose USB drive"
+                  className="overflow-hidden rounded-xl bg-well shadow-(--well-shadow)"
+                >
+                  {usbVolumes.map((v) => {
+                    const selected = usbTarget?.path === v.path;
+                    return (
+                      <button
+                        key={v.path}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        disabled={usbBusy || auditBusy}
+                        onClick={() => chooseUsbTarget(v)}
+                        className="flex h-11 w-full items-center gap-3 border-t border-border px-3.5 text-start transition-colors outline-none first:border-t-0 hover:bg-foreground/[0.03] focus-visible:bg-foreground/[0.05]"
                       >
-                        {v.name}
-                      </span>
-                      <span className="telemetry ml-auto min-w-0 truncate text-muted-foreground">
-                        {v.path}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+                        <span
+                          className={cn(
+                            "size-2 shrink-0 rounded-full",
+                            selected ? "led" : "bg-foreground/15"
+                          )}
+                        />
+                        <HardDrive
+                          className={cn(
+                            "size-4 shrink-0",
+                            selected ? "text-foreground" : "text-muted-foreground"
+                          )}
+                        />
+                        <span
+                          className={cn(
+                            "type-body flex-1 truncate",
+                            selected ? "font-semibold text-foreground" : "text-muted-foreground"
+                          )}
+                        >
+                          {v.name}
+                        </span>
+                        <span
+                          className={cn(
+                            "type-caption shrink-0",
+                            selected ? "font-medium text-phosphor-ink" : "text-muted-foreground"
+                          )}
+                        >
+                          {selected ? "Selected" : "Ready"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
-            <div className="-my-1.5 divide-y divide-border">
-              <SwitchRow
-                label="OneLibrary"
-                hint="For Opus-Quad, XDJ-AZ and CDJ-3000X"
-                checked={usbIncludeOneLib}
-                onCheckedChange={setUsbIncludeOneLib}
-              />
-              <SwitchRow
-                label="44.1 kHz WAV compatibility"
-                hint="Converts FLAC and 96 kHz files for older CDJs"
-                checked={!usbAllowFlac}
-                onCheckedChange={(checked) => setUsbAllowFlac(!checked)}
-              />
+            {/* Section 2: Plain-English Compatibility Setting */}
+            <div className="flex flex-col gap-2">
+              <span className="type-overline">Player compatibility</span>
+              <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card/60 px-3.5 py-3">
+                <div className="min-w-0">
+                  <div className="type-body font-medium">Support older club players</div>
+                  <p className="type-caption text-muted-foreground">
+                    Automatically converts hi-res songs so every track plays on older CDJs too.
+                  </p>
+                </div>
+                <Switch
+                  aria-label="Support older club players"
+                  checked={convertForOlderPlayers}
+                  onCheckedChange={setConvertForOlderPlayers}
+                  className="shrink-0 data-[on=true]:bg-phosphor"
+                />
+              </div>
             </div>
 
             {(exportReport || healthReport) && (
-              <div className="flex flex-col gap-1.5" aria-live="polite">
+              <div className="flex flex-col gap-2" aria-live="polite">
                 {exportReport && (
-                  <Readout
+                  <StatusReadout
                     ok
-                    label={`Synced ${exportReport.tracks_exported} tracks, ${exportReport.playlists_exported} crates`}
-                    value={`${exportReport.elapsed_ms} ms`}
+                    title={`Ready to play — ${exportReport.tracks_exported} songs and ${exportReport.playlists_exported} playlists`}
+                    detail={`${exportReport.elapsed_ms} ms`}
                   />
                 )}
                 {healthReport && (
-                  <Readout
+                  <StatusReadout
                     ok={healthReport.healthy}
-                    label={
+                    title={
                       healthReport.healthy
-                        ? "Verified, no problems found"
-                        : `Problems found: ${healthReport.issues.length}`
+                        ? "USB drive is healthy — all songs verified"
+                        : `${healthReport.issues.length} problem(s) found on drive`
                     }
-                    value={`${healthReport.pdb_tracks} tracks`}
+                    detail={`${healthReport.pdb_tracks} songs`}
                   />
                 )}
                 {healthReport?.issues.slice(0, 4).map((issue) => (
-                  <p key={issue} className="pl-3.5 text-[11.5px] text-muted-foreground">
+                  <p key={issue} className="type-caption ps-3 text-muted-foreground">
                     {issue}
                   </p>
                 ))}
               </div>
             )}
 
-            <DialogFooter className="mt-0 flex-row justify-end">
+            <DialogFooter className="mt-1 flex-row justify-between sm:justify-between">
               <Button
                 variant="outline"
                 flat
                 size="sm"
-                className="h-7 text-xs"
+                className="h-8 px-3 text-[0.8125rem]"
                 loading={auditBusy}
                 disabled={!usbTarget || usbBusy}
                 onClick={handleRunUsbAudit}
               >
-                Verify
+                Check USB
               </Button>
               <Button
                 flat
                 size="sm"
-                className="h-7 text-xs"
+                className="h-8 px-4 text-[0.8125rem]"
                 loading={usbBusy}
                 disabled={!usbTarget || auditBusy}
                 onClick={handleRunUsbExport}
               >
-                Sync drive
+                Export to USB
               </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
 
-        {/* ADD TRACKS */}
+        {/* ADD MUSIC DIALOG */}
         <Dialog open={showImportDialog} onOpenChange={setShowImportDialog}>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Add tracks</DialogTitle>
+              <DialogTitle>Add music</DialogTitle>
               <DialogDescription>
-                Import an audio file, or bring over a Rekordbox library.
+                Add audio files from your Mac or bring over your existing playlists from Rekordbox.
               </DialogDescription>
             </DialogHeader>
 
-            <form onSubmit={handleImportAudio} className="flex flex-col gap-1.5">
-              <label htmlFor="import-audio" className="text-xs font-medium">
-                Audio file path
-              </label>
-              <div className="flex gap-2">
+            <div className="flex flex-col gap-2.5">
+              <span className="type-overline">Choose audio files</span>
+              <input
+                ref={audioFilePickerRef}
+                type="file"
+                multiple
+                accept="audio/*,.wav,.flac,.aiff,.aif,.mp3,.m4a"
+                className="sr-only"
+                onChange={(e) => void handlePickLocalAudioFiles(e)}
+              />
+              <button
+                type="button"
+                onClick={() => audioFilePickerRef.current?.click()}
+                className="flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border-strong bg-well px-4 py-4 text-center transition-colors hover:bg-foreground/[0.04]"
+              >
+                <span className="type-body font-medium text-foreground">
+                  Browse songs on your Mac…
+                </span>
+                <span className="type-caption text-muted-foreground">
+                  WAV, AIFF, FLAC, MP3, or M4A
+                </span>
+              </button>
+
+              <form onSubmit={handleImportAudio} className="flex gap-2">
                 <Input
                   id="import-audio"
-                  placeholder="/Users/you/Music/track.wav"
+                  aria-label="Or paste file location"
+                  placeholder="Or paste a file location…"
                   value={importAudioInput}
                   onChange={(e) => setImportAudioInput(e.target.value)}
-                  className="md:text-[13px]"
+                  className="text-base sm:text-[0.875rem]"
                 />
-                <Button type="submit" variant="outline" flat className="w-[68px] text-xs">
+                <Button
+                  type="submit"
+                  variant="outline"
+                  flat
+                  disabled={!importAudioInput.trim()}
+                  className="shrink-0 px-3.5 text-[0.8125rem]"
+                >
                   Add
                 </Button>
-              </div>
-            </form>
+              </form>
+            </div>
 
-            <form onSubmit={handleImportXml} className="flex flex-col gap-1.5">
-              <label htmlFor="import-xml" className="text-xs font-medium">
-                Rekordbox XML path
+            <div className="h-px bg-border" />
+
+            <form onSubmit={handleImportXml} className="flex flex-col gap-2">
+              <label htmlFor="import-xml" className="type-overline">
+                Import playlists from Rekordbox
               </label>
+              <p className="type-caption text-muted-foreground">
+                In Rekordbox, choose File → Export Collection in xml format, then paste that file
+                below.
+              </p>
               <div className="flex gap-2">
                 <Input
                   id="import-xml"
-                  placeholder="/Users/you/Documents/rekordbox.xml"
+                  placeholder="/Users/alex/Documents/rekordbox.xml"
                   value={importXmlInput}
                   onChange={(e) => setImportXmlInput(e.target.value)}
-                  className="md:text-[13px]"
+                  className="text-base sm:text-[0.875rem]"
                 />
-                <Button type="submit" variant="outline" flat className="w-[68px] text-xs">
+                <Button
+                  type="submit"
+                  variant="outline"
+                  flat
+                  className="shrink-0 px-3.5 text-[0.8125rem]"
+                >
                   Import
                 </Button>
               </div>

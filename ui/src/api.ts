@@ -144,6 +144,8 @@ const COLOR_FROM_ID: TrackColorName[] = [
   "Purple",
 ];
 
+const browserBlobUrls = new Map<number, string>();
+
 let browserTracks: Track[] = [
   {
     id: 1,
@@ -600,7 +602,7 @@ export const FerriteApi = {
     if (isTauriRuntime()) {
       return invoke<string>("load_track_audio_base64", { trackId });
     }
-    return null;
+    return browserBlobUrls.get(trackId) ?? null;
   },
 
   async updateTrackPrep(input: {
@@ -701,6 +703,101 @@ export const FerriteApi = {
         : p
     );
     return browserPlaylists;
+  },
+
+  async removeTrackFromCrate(playlistId: number, trackId: number): Promise<PlaylistNode[]> {
+    if (isTauriRuntime()) {
+      return invoke<PlaylistNode[]>("remove_track_from_crate_cmd", { playlistId, trackId });
+    }
+    browserPlaylists = browserPlaylists.map((p) =>
+      p.id === playlistId
+        ? { ...p, track_ids: p.track_ids.filter((id) => id !== trackId) }
+        : p
+    );
+    return browserPlaylists;
+  },
+
+  async importBrowserAudioFile(file: File): Promise<Track> {
+    const cleanTitle = file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim() || file.name;
+    const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+    const format: Track["format"] =
+      ext === "wav"
+        ? "Wav"
+        : ext === "flac"
+          ? "Flac"
+          : ext === "aiff" || ext === "aif"
+            ? "Aiff"
+            : ext === "m4a"
+              ? "M4a"
+              : "Mp3";
+    const nextId = Math.max(0, ...browserTracks.map((t) => t.id)) + 1;
+    const objectUrl = URL.createObjectURL(file);
+    let durationSecs = 312;
+    try {
+      durationSecs = await new Promise<number>((resolve) => {
+        const probe = new Audio(objectUrl);
+        probe.preload = "metadata";
+        const done = (d: number) => resolve(Number.isFinite(d) && d > 1 ? Math.round(d) : 312);
+        probe.onloadedmetadata = () => done(probe.duration);
+        probe.onerror = () => done(312);
+        setTimeout(() => done(312), 1200);
+      });
+    } catch {
+      durationSecs = 312;
+    }
+    browserBlobUrls.set(nextId, objectUrl);
+    const created: Track = {
+      id: nextId,
+      title: cleanTitle,
+      artist: "Local import",
+      album: "",
+      remixer: "",
+      label: "",
+      composer: "",
+      genre: "Electronic",
+      comment: "",
+      mix_name: "",
+      source_path: file.name,
+      file_name: file.name,
+      file_size: file.size,
+      format,
+      bpm: 134.0,
+      first_beat_ms: 0,
+      key: { id: 8 },
+      duration_secs: durationSecs,
+      sample_rate: 44100,
+      bit_depth: 16,
+      bitrate_kbps: 1411,
+      rating: 0,
+      color: "Aqua",
+      track_number: nextId,
+      disc_number: 1,
+      year: 2026,
+      play_count: 0,
+      autoload_hotcues: true,
+      date_added: new Date().toISOString().slice(0, 10),
+      lufs: -8.0,
+      content_hash: `local_${nextId}`,
+      cues: [
+        {
+          id: nextId * 100 + 1,
+          hot_cue: 1,
+          is_loop: false,
+          is_active_loop: false,
+          time_ms: 0,
+          loop_end_ms: null,
+          comment: "Start",
+          color: "Green",
+          loop_numerator: 0,
+          loop_denominator: 0,
+        },
+      ],
+      beat_grid: [],
+      waveform: makeMasteredWaveform(nextId, 134, durationSecs),
+      tags: [],
+    };
+    browserTracks = [created, ...browserTracks];
+    return created;
   },
 
   async importAudioPath(path: string): Promise<Track> {

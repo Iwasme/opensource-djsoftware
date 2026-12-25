@@ -13,11 +13,11 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "FERRITE // CDJ TRACK & USB COMPILER",
-        "width": 1480,
-        "height": 920,
-        "minWidth": 1120,
-        "minHeight": 720,
+        "title": "Ferrite",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 760,
+        "minHeight": 640,
         "resizable": true
       }
     ],

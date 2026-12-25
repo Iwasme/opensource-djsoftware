@@ -174,20 +174,19 @@ export const JogRing: React.FC<JogRingProps> = ({ track, clock }) => {
   }, [clock, track]);
 
   return (
-    <div className="telemetry relative h-full w-[176px] shrink-0 border-l border-white/[0.07] text-white/40">
+    <div className="telemetry relative hidden h-full w-[168px] shrink-0 border-s border-white/[0.07] text-white/45 min-[900px]:block">
       <canvas
         ref={canvasRef}
         className="block size-full cursor-grab touch-none active:cursor-grabbing"
       />
-      <span className="pointer-events-none absolute top-2 left-2.5">33⅓</span>
-      <span className="pointer-events-none absolute top-2 right-2.5">
+      <span className="pointer-events-none absolute top-2 start-2.5">Platter</span>
+      <span className="pointer-events-none absolute top-2 end-2.5">
         {track && track.format !== "Unknown" ? track.format.toUpperCase() : ""}
       </span>
-      <span
-        ref={positionRef}
-        className="pointer-events-none absolute bottom-2 left-2.5 text-[#fb923c]"
-      />
-      <span className="pointer-events-none absolute right-2.5 bottom-2">
+      <span className="pointer-events-none absolute start-2.5 bottom-2 text-white/45">
+        Bar <span ref={positionRef} className="text-[#fb923c]" />
+      </span>
+      <span className="pointer-events-none absolute end-2.5 bottom-2">
         {track ? `${(track.sample_rate / 1000).toFixed(1)} kHz` : ""}
       </span>
     </div>
