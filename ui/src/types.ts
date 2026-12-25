@@ -166,7 +166,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   auto_cue_on_import: "beat1",
   quantize_snap_default: true,
   preview_headroom_match: true,
-  default_usb_name: "CLUB_USB",
+  default_usb_name: "Club Main A",
   usb_convert_for_older_cdjs: true,
   usb_match_loudness: true,
   usb_include_onelibrary: true,

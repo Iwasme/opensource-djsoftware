@@ -679,13 +679,13 @@ export const FerriteApi = {
       track_matches: browserTrackMatches,
       usb_volumes: [
         {
-          name: "CLUB_MAIN_A",
-          path: "/Volumes/CLUB_MAIN_A",
+          name: "Club Main A",
+          path: "/Volumes/Club Main A",
           has_pioneer_folder: true,
         },
         {
-          name: "CLUB_BACKUP_B",
-          path: "/Volumes/CLUB_BACKUP_B",
+          name: "Club Backup B",
+          path: "/Volumes/Club Backup B",
           has_pioneer_folder: true,
         },
       ],
@@ -1477,13 +1477,13 @@ export const FerriteApi = {
     }
     return [
       {
-        name: "CLUB_MAIN_A",
-        path: "/Volumes/CLUB_MAIN_A",
+        name: "Club Main A",
+        path: "/Volumes/Club Main A",
         has_pioneer_folder: true,
       },
       {
-        name: "CLUB_BACKUP_B",
-        path: "/Volumes/CLUB_BACKUP_B",
+        name: "Club Backup B",
+        path: "/Volumes/Club Backup B",
         has_pioneer_folder: true,
       },
     ];

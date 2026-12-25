@@ -1,4 +1,4 @@
-import { IconX } from '@tabler/icons-react'
+import { X } from '@phosphor-icons/react'
 import * as React from 'react'
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
 import { cva, type VariantProps } from 'class-variance-authority'
@@ -194,7 +194,7 @@ function DialogLayerPopup({
             data-slot="dialog-close"
             className="absolute end-3.5 top-3.5 inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 ease-out hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none"
           >
-            <IconX className="size-3.5" />
+            <X className="size-3.5" />
             <span className="sr-only">Close</span>
           </DialogPrimitive.Close>
         )}

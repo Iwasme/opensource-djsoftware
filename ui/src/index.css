@@ -22,13 +22,13 @@
 }
 
 @theme {
-  --default-ring-width: 3px;
+  --default-ring-width: 2px;
 }
 
 @layer base {
   :root {
-    --font-sans: "Manrope", ui-sans-serif, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-    --font-code: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    --font-sans: "Switzer", "InterVariable", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    --font-code: var(--font-sans);
     --font-mono: var(--font-sans);
 
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -37,123 +37,152 @@
     --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
     --ease-swap: cubic-bezier(0.2, 0, 0, 1);
 
-    /* White theme: crisp pure Apple / Linear daylight studio (#fcfcfc / #ffffff) */
-    --background: 0 0% 98.8%;
-    --foreground: 240 6% 7%;
+    /* Light theme: pure untinted architectural neutral shell (#f6f6f5) framing a crisp #ffffff canvas */
+    --background: 60 3% 96.5%;
+    --foreground: 0 0% 9%;
 
     --card: 0 0% 100%;
-    --card-foreground: 240 6% 7%;
+    --card-foreground: 0 0% 9%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 240 6% 7%;
+    --popover-foreground: 0 0% 9%;
 
-    --primary: 240 6% 8%;
-    --primary-foreground: 0 0% 99%;
-    --primary-glow: 14 84% 50%;
+    --primary: 0 0% 11%;
+    --primary-foreground: 0 0% 98%;
+    --primary-glow: 14 82% 48%;
 
-    --secondary: 240 5% 95%;
-    --secondary-foreground: 240 6% 8%;
+    --secondary: 0 0% 95.2%;
+    --secondary-foreground: 0 0% 11%;
 
-    --muted: 240 5% 95%;
-    --muted-foreground: 240 4% 40%;
+    --muted: 0 0% 95.2%;
+    --muted-foreground: 0 0% 42%;
 
-    --accent: 240 5% 94.5%;
-    --accent-foreground: 240 6% 8%;
-    --accent-ink: 14 84% 48%;
+    --accent: 0 0% 94.5%;
+    --accent-foreground: 0 0% 9%;
+    --accent-ink: 14 82% 46%;
 
-    --destructive: 4 78% 46%;
+    --destructive: 0 74% 48%;
     --destructive-foreground: 0 0% 100%;
 
-    --warning: 34 90% 34%;
+    --warning: 34 88% 38%;
     --warning-foreground: 0 0% 100%;
 
-    --success: 152 64% 31%;
+    --success: 152 60% 34%;
     --success-foreground: 0 0% 100%;
 
-    --border: 240 6% 10% / 0.08;
-    --border-strong: 240 6% 10% / 0.16;
-    --input: 240 6% 10% / 0.11;
-    --ring: 240 5% 55%;
+    --border: 0 0% 0% / 0.065;
+    --border-strong: 0 0% 0% / 0.13;
+    --input: 0 0% 0% / 0.09;
+    --ring: 0 0% 52%;
 
     --radius: 0.5rem;
 
-    --sidebar-background: 240 5% 97.6%;
-    --sidebar-foreground: 240 4% 36%;
-    --sidebar-primary: 240 6% 8%;
+    --sidebar-background: 60 3% 96.5%;
+    --sidebar-foreground: 0 0% 36%;
+    --sidebar-primary: 0 0% 9%;
     --sidebar-primary-foreground: 0 0% 99%;
-    --sidebar-accent: 240 5% 93.2%;
-    --sidebar-accent-foreground: 240 6% 7%;
-    --sidebar-border: 240 6% 10% / 0.08;
-    --sidebar-ring: 240 5% 55%;
+    --sidebar-accent: 0 0% 0% / 0.055;
+    --sidebar-accent-foreground: 0 0% 9%;
+    --sidebar-border: 0 0% 0% / 0.065;
+    --sidebar-ring: 0 0% 52%;
 
-    /* Hardware: pure white keys in subtle cool-silver recessed wells */
-    --phosphor: #e84a18;
-    --phosphor-ink: #d94111;
-    --well: rgb(15 23 42 / 0.048);
-    --well-shadow: inset 0 1px 2px rgb(15 23 42 / 0.07), inset 0 0 0 1px rgb(15 23 42 / 0.045);
+    --phosphor: #e44816;
+    --phosphor-ink: #d43f10;
+    --well: rgb(0 0 0 / 0.038);
+    --well-shadow: none;
     --key: #ffffff;
-    --key-hover: #fafafa;
-    --key-pressed: #eceef2;
-    --key-shadow: 0 1px 2px rgb(15 23 42 / 0.09), 0 0 0 0.5px rgb(15 23 42 / 0.06);
-    --key-idle: #8a8d96;
+    --key-hover: rgb(0 0 0 / 0.055);
+    --key-pressed: rgb(0 0 0 / 0.08);
+    --key-shadow: 0 1px 1.5px rgb(0 0 0 / 0.06), 0 0 0 0.5px rgb(0 0 0 / 0.06);
+    --key-idle: #8a8a8a;
+
+    /* Bencho tokens (restyled to neutral + phosphor brand) */
+    --bencho-font-ui: var(--font-sans);
+    --bencho-bg: #ffffff;
+    --bencho-board: #ffffff;
+    --bencho-card: #f5f5f4;
+    --bencho-surface: #f5f5f4;
+    --bencho-surface-2: #eeeeec;
+    --bencho-ink: #171717;
+    --bencho-ink-rgb: 23, 23, 23;
+    --bencho-ink-3: #666666;
+    --bencho-fill-slab: #ffffff;
+    --bencho-fill-on: #171717;
+    --bencho-fill-on-rgb: 23, 23, 23;
+    --bencho-pane-edge: rgba(23, 23, 23, 0.07);
+    --bencho-ember: #e44816;
   }
 
   .dark {
-    /* Dark: anodized graphite. Ground #0c0d0f, panels #121316, wells #08090b. */
-    --background: 220 11% 5.3%;
-    --foreground: 240 10% 96.1%;
+    /* Dark theme: pure untinted carbon (#0a0a0a ground, #111111 canvas, #1a1a1a muted — zero blue tint) */
+    --background: 0 0% 4%;
+    --foreground: 0 0% 95.5%;
 
-    --card: 225 10% 7.8%;
-    --card-foreground: 240 10% 96.1%;
+    --card: 0 0% 6.8%;
+    --card-foreground: 0 0% 95.5%;
 
-    --popover: 225 8% 9.8%;
-    --popover-foreground: 240 10% 96.1%;
+    --popover: 0 0% 8.8%;
+    --popover-foreground: 0 0% 95.5%;
 
-    --primary: 240 10% 96.1%;
-    --primary-foreground: 220 11% 5.3%;
+    --primary: 0 0% 95.5%;
+    --primary-foreground: 0 0% 6%;
 
-    --secondary: 225 7% 13%;
-    --secondary-foreground: 240 10% 96.1%;
+    --secondary: 0 0% 11.5%;
+    --secondary-foreground: 0 0% 95.5%;
 
-    --muted: 225 7% 13%;
-    --muted-foreground: 224 4.4% 50.8%;
+    --muted: 0 0% 11.5%;
+    --muted-foreground: 0 0% 54%;
 
-    --accent: 225 7% 13%;
-    --accent-foreground: 240 10% 96.1%;
-    --accent-ink: 14 100% 57%;
+    --accent: 0 0% 12%;
+    --accent-foreground: 0 0% 95.5%;
+    --accent-ink: 15 96% 58%;
 
-    --destructive: 4 90% 64%;
-    --destructive-foreground: 220 11% 5.3%;
+    --destructive: 4 86% 62%;
+    --destructive-foreground: 0 0% 5%;
 
-    --warning: 37 86% 65%;
-    --warning-foreground: 220 11% 5.3%;
+    --warning: 37 86% 62%;
+    --warning-foreground: 0 0% 5%;
 
-    --success: 152 52% 54%;
-    --success-foreground: 220 11% 5.3%;
+    --success: 152 54% 52%;
+    --success-foreground: 0 0% 5%;
 
-    --border: 0 0% 100% / 0.07;
-    --border-strong: 0 0% 100% / 0.16;
-    --input: 0 0% 100% / 0.1;
-    --ring: 224 4.4% 50.8%;
+    --border: 0 0% 100% / 0.06;
+    --border-strong: 0 0% 100% / 0.13;
+    --input: 0 0% 100% / 0.085;
+    --ring: 0 0% 48%;
 
-    --sidebar-background: 220 11% 5.3%;
-    --sidebar-foreground: 224 4.4% 56%;
-    --sidebar-primary: 240 10% 96.1%;
-    --sidebar-primary-foreground: 220 11% 5.3%;
-    --sidebar-accent: 225 7% 13%;
-    --sidebar-accent-foreground: 240 10% 96.1%;
-    --sidebar-border: 0 0% 100% / 0.07;
-    --sidebar-ring: 224 4.4% 50.8%;
+    --sidebar-background: 0 0% 4%;
+    --sidebar-foreground: 0 0% 58%;
+    --sidebar-primary: 0 0% 95.5%;
+    --sidebar-primary-foreground: 0 0% 5%;
+    --sidebar-accent: 0 0% 100% / 0.065;
+    --sidebar-accent-foreground: 0 0% 95.5%;
+    --sidebar-border: 0 0% 100% / 0.06;
+    --sidebar-ring: 0 0% 48%;
 
     --phosphor: #ff5a26;
     --phosphor-ink: #fb923c;
-    --well: rgb(0 0 0 / 0.45);
-    --well-shadow: inset 0 1px 3px rgb(0 0 0 / 0.6), 0 1px 0 rgb(255 255 255 / 0.035);
-    --key: #1a1b1f;
-    --key-hover: #202126;
-    --key-pressed: #0e0f11;
-    --key-shadow: 0 1px 1.5px rgb(0 0 0 / 0.5), inset 0 1px 0 rgb(255 255 255 / 0.045);
-    --key-idle: #52555c;
+    --well: rgb(255 255 255 / 0.042);
+    --well-shadow: none;
+    --key: #1c1c1c;
+    --key-hover: #242424;
+    --key-pressed: #292929;
+    --key-shadow: 0 1px 1.5px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.04);
+    --key-idle: #666666;
+
+    --bencho-bg: #0a0a0a;
+    --bencho-board: #161616;
+    --bencho-card: #111111;
+    --bencho-surface: #141414;
+    --bencho-surface-2: #1c1c1c;
+    --bencho-ink: #f4f4f4;
+    --bencho-ink-rgb: 244, 244, 244;
+    --bencho-ink-3: #8c8c8c;
+    --bencho-fill-slab: #1c1c1c;
+    --bencho-fill-on: #f4f4f4;
+    --bencho-fill-on-rgb: 244, 244, 244;
+    --bencho-pane-edge: rgba(255, 255, 255, 0.07);
+    --bencho-ember: #ff5a26;
   }
 }
 
@@ -167,6 +196,7 @@
 
   html {
     font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     color-scheme: light;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -179,7 +209,6 @@
     color-scheme: dark;
   }
 
-  /* Suppress color smearing during theme switch */
   html.theme-switching *,
   html.theme-switching *::before,
   html.theme-switching *::after {
@@ -209,67 +238,150 @@
   p {
     text-wrap: pretty;
   }
-
-  pre,
-  code,
-  kbd,
-  samp {
-    font-family: var(--font-code);
-  }
 }
 
 @layer components {
-  /* Semantic 5-role rem type scale (better-typography) */
+  /* Clean Switzer tabular type scale — zero decorative monospace, zero uppercase eyebrows */
   .type-timecode {
-    font-family: var(--font-code);
-    font-size: 1.625rem;
+    font-family: var(--font-sans);
+    font-size: 1.5rem;
     line-height: 1.05;
-    letter-spacing: -0.035em;
-    font-weight: 500;
+    letter-spacing: -0.03em;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
 
   .type-title {
-    font-size: 1.0625rem;
+    font-size: 1rem;
     line-height: 1.25;
-    letter-spacing: -0.015em;
+    letter-spacing: -0.018em;
     font-weight: 600;
   }
 
   .type-body {
-    font-size: 0.875rem;
-    line-height: 1.45;
-    letter-spacing: 0;
+    font-size: 0.84375rem;
+    line-height: 1.4;
+    letter-spacing: -0.006em;
   }
 
   .type-caption {
-    font-size: 0.8125rem;
-    line-height: 1.45;
-    letter-spacing: 0;
+    font-size: 0.78125rem;
+    line-height: 1.4;
+    letter-spacing: -0.004em;
   }
 
-  .type-overline {
-    font-size: 0.6875rem;
-    line-height: 1.2;
-    letter-spacing: 0.055em;
-    text-transform: uppercase;
-    font-weight: 600;
+  /* Sentence-case section/column label (replaces banned uppercase eyebrow text — Rule 2.2) */
+  .type-label {
+    font-size: 0.75rem;
+    line-height: 1.25;
+    letter-spacing: -0.005em;
+    font-weight: 500;
     color: hsl(var(--muted-foreground));
   }
 
-  /* Recessed trough that holds a group of keys. */
-  .keywell {
-    display: flex;
-    flex-shrink: 0;
+  /* Portfolio button finishes (Rule 7.5 — portfolio-buttons.css)
+     In light mode: charcoal Send finish for high contrast against #ffffff canvas.
+     In dark mode: crisp light Get-in-touch keycap finish against #111111 canvas. */
+  .portfolio-cta {
+    display: inline-flex;
     align-items: center;
-    gap: 2px;
-    padding: 2px;
+    justify-content: center;
+    gap: 6px;
     border-radius: 8px;
-    background: var(--well);
-    box-shadow: var(--well-shadow);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    letter-spacing: -0.008em;
+    white-space: nowrap;
+    border: 1px solid transparent;
+    background:
+      linear-gradient(#363635, #242423) padding-box,
+      linear-gradient(#1c1c1b 40%, #0f0f0e) border-box;
+    color: #f2f2ef;
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.1),
+      0 1px 1px rgb(0 0 0 / 0.1),
+      0 2px 6px -2px rgb(0 0 0 / 0.18);
+    transition:
+      color 0.15s,
+      background 0.15s,
+      box-shadow 0.15s,
+      transform 0.1s;
   }
 
-  .key {
+  .portfolio-cta:hover:not(:disabled) {
+    background:
+      linear-gradient(#3f3f3e, #2d2d2c) padding-box,
+      linear-gradient(#242423 40%, #141413) border-box;
+    color: #ffffff;
+  }
+
+  .portfolio-cta:active:not(:disabled) {
+    transform: translateY(0.5px);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+  }
+
+  .portfolio-cta:disabled {
+    opacity: 0.52;
+    pointer-events: none;
+  }
+
+  .dark .portfolio-cta {
+    background:
+      linear-gradient(#ffffff, #f7f7f5) padding-box,
+      linear-gradient(#e8e7e4 40%, #cfceca) border-box;
+    box-shadow:
+      inset 0 1px 0 #ffffff,
+      0 1px 1px rgb(0 0 0 / 0.14),
+      0 2px 6px -2px rgb(0 0 0 / 0.28);
+    color: #1f1f1e;
+  }
+
+  .dark .portfolio-cta:hover:not(:disabled) {
+    background:
+      linear-gradient(#ffffff, #fcfcfa) padding-box,
+      linear-gradient(#f0efec 40%, #dad9d5) border-box;
+    color: #0a0a0a;
+  }
+
+  .dark .portfolio-cta:active:not(:disabled) {
+    transform: translateY(0.5px);
+    box-shadow: inset 0 1px 0 #ffffff;
+  }
+
+  /* Subtle secondary keycap (from portfolio-buttons.css light/charcoal family) */
+  .portfolio-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border-radius: 8px;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    letter-spacing: -0.006em;
+    white-space: nowrap;
+    border: 0;
+    background: hsl(var(--foreground) / 0.058);
+    color: hsl(var(--foreground));
+    transition:
+      background-color 140ms var(--ease-out),
+      color 140ms var(--ease-out);
+  }
+
+  .dark .portfolio-secondary {
+    background: hsl(var(--foreground) / 0.052);
+  }
+
+  .portfolio-secondary:hover:not(:disabled) {
+    background: hsl(var(--foreground) / 0.085);
+  }
+
+  .portfolio-secondary:disabled {
+    opacity: 0.45;
+    pointer-events: none;
+  }
+
+  /* Borderless minor controls & filter chips (Rule 7.1 — zero strokes on minor controls) */
+  .studio-chip {
     position: relative;
     display: inline-flex;
     flex-shrink: 0;
@@ -277,150 +389,120 @@
     justify-content: center;
     gap: 5px;
     height: 28px;
-    border-radius: 6px;
-    background: var(--key);
-    box-shadow: var(--key-shadow);
-    color: hsl(var(--foreground));
-    font-size: 0.75rem;
-    line-height: 1.2;
-    font-weight: 600;
-    text-box: trim-both cap alphabetic;
+    padding-inline: 10px;
+    border-radius: 7px;
+    border: 0;
+    background: hsl(var(--foreground) / 0.054);
+    color: hsl(var(--muted-foreground));
+    font-size: 0.78125rem;
+    font-weight: 500;
+    letter-spacing: -0.005em;
     white-space: nowrap;
     outline: none;
     transition:
-      background-color 120ms var(--ease-out),
-      box-shadow 120ms var(--ease-out),
-      color 120ms var(--ease-out);
+      background-color 130ms var(--ease-out),
+      color 130ms var(--ease-out);
   }
 
-  .key:hover:not(:disabled) {
-    background: var(--key-hover);
+  .dark .studio-chip {
+    background: hsl(var(--foreground) / 0.045);
   }
 
-  /* Pressed in: held down, latched on, or with its panel open. */
-  .key:active:not(:disabled),
-  .key[aria-pressed="true"],
-  .key[data-popup-open] {
-    background: var(--key-pressed);
-    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.25);
+  .studio-chip:hover:not(:disabled) {
+    background: hsl(var(--foreground) / 0.078);
+    color: hsl(var(--foreground));
   }
 
-  .key[aria-pressed="true"] {
+  .studio-chip[aria-pressed="true"],
+  .studio-chip[data-popup-open] {
+    background: color-mix(in srgb, var(--phosphor) 14%, transparent);
     color: var(--phosphor-ink);
   }
 
-  .key:focus-visible {
+  .studio-chip:focus-visible {
     box-shadow: 0 0 0 2px hsl(var(--ring));
   }
 
-  .key:disabled {
-    color: var(--key-idle);
+  .studio-chip:disabled {
+    opacity: 0.4;
+    pointer-events: none;
   }
 
-  /* Indicator light. */
+  /* Flat borderless cue pad tray */
+  .cue-tray {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 8px;
+    background: hsl(var(--foreground) / 0.052);
+  }
+
+  .dark .cue-tray {
+    background: hsl(var(--foreground) / 0.04);
+  }
+
+  .cue-pad {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 24px;
+    border-radius: 6px;
+    border: 0;
+    background: transparent;
+    color: hsl(var(--muted-foreground) / 0.72);
+    font-size: 0.75rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    transition:
+      background-color 120ms var(--ease-out),
+      color 120ms var(--ease-out);
+  }
+
+  .cue-pad:hover:not(:disabled) {
+    background: hsl(var(--foreground) / 0.065);
+    color: hsl(var(--foreground));
+  }
+
+  .cue-pad[data-has-cue="true"] {
+    background: hsl(var(--card));
+    color: hsl(var(--foreground));
+    box-shadow: 0 1px 1.5px rgb(0 0 0 / 0.08);
+  }
+
+  .dark .cue-pad[data-has-cue="true"] {
+    background: rgb(255 255 255 / 0.075);
+    box-shadow: none;
+  }
+
+  .cue-pad:disabled {
+    opacity: 0.36;
+    pointer-events: none;
+  }
+
+  /* Indicator light */
   .led {
     border-radius: 9999px;
     background: var(--phosphor);
-    box-shadow: 0 0 6px color-mix(in srgb, var(--phosphor) 65%, transparent);
   }
 
-  /* Waveform & platter display: crisp porcelain daylight stage in White Theme, deep OLED glass in Dark Theme. */
+  /* Waveform & platter display: flat subtle neutral surface with whisper 0.5px/1px edge (Rule 7.2) */
   .oled {
     position: relative;
     overflow: hidden;
     border-radius: 10px;
-    background: #f6f7f9;
-    box-shadow:
-      0 1px 0 rgb(255 255 255 / 0.9),
-      0 0 0 1px rgb(15 23 42 / 0.08);
+    background: #f8f8f7;
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.055);
   }
 
   .dark .oled {
-    background: #090a0c;
-    box-shadow:
-      0 1px 0 rgb(255 255 255 / 0.05),
-      0 0 0 1px rgb(0 0 0 / 0.35);
-  }
-
-  .oled::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    pointer-events: none;
-    box-shadow: inset 0 1px 4px rgb(15 23 42 / 0.05);
-  }
-
-  .dark .oled::after {
-    box-shadow:
-      inset 0 0 0 1px rgb(255 255 255 / 0.055),
-      inset 0 2px 10px rgb(0 0 0 / 0.7);
+    background: #080808;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.055);
   }
 
   .oled-grid {
-    background-image:
-      linear-gradient(to right, rgb(15 23 42 / 0.032) 1px, transparent 1px),
-      linear-gradient(to bottom, rgb(15 23 42 / 0.032) 1px, transparent 1px);
-    background-size: 24px 24px;
-  }
-
-  .dark .oled-grid {
-    background-image:
-      linear-gradient(to right, rgb(255 214 190 / 0.022) 1px, transparent 1px),
-      linear-gradient(to bottom, rgb(255 214 190 / 0.022) 1px, transparent 1px);
-    background-size: 24px 24px;
-  }
-
-  .telemetry {
-    font-family: var(--font-code);
-    font-size: 10px;
-    letter-spacing: 0.04em;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .pitch {
-    width: 100%;
-    height: 14px;
-    appearance: none;
     background: transparent;
-    cursor: pointer;
-    outline: none;
-  }
-
-  .pitch::-webkit-slider-runnable-track {
-    height: 2px;
-    border-radius: 1px;
-    background: hsl(var(--border-strong));
-  }
-
-  .pitch::-moz-range-track {
-    height: 2px;
-    border-radius: 1px;
-    background: hsl(var(--border-strong));
-  }
-
-  .pitch::-webkit-slider-thumb {
-    appearance: none;
-    width: 4px;
-    height: 12px;
-    margin-top: -5px;
-    border-radius: 1.5px;
-    background: hsl(var(--foreground));
-  }
-
-  .pitch::-moz-range-thumb {
-    width: 4px;
-    height: 12px;
-    border: 0;
-    border-radius: 1.5px;
-    background: hsl(var(--foreground));
-  }
-
-  .pitch:focus-visible::-webkit-slider-thumb {
-    background: var(--phosphor);
-  }
-
-  .pitch:focus-visible::-moz-range-thumb {
-    background: var(--phosphor);
   }
 }

@@ -1,11 +1,25 @@
 import React, { useMemo, useState } from "react";
-import { ArrowLeft, Check, Moon, Pencil, Plus, Sun, Trash2, X } from "lucide-react";
+import {
+  ArrowLeft,
+  Check,
+  Info,
+  Moon,
+  PencilSimple,
+  Plus,
+  Sun,
+  Trash,
+  X,
+} from "@phosphor-icons/react";
 import { toast } from "sonner";
 
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/coss/segmented-control";
+import { CossSwitch } from "@/components/coss/switch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
-import { cn } from "@/lib/utils";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 import {
   DEFAULT_STUDIO_SETTINGS,
@@ -31,12 +45,21 @@ interface SettingsViewProps {
   onClose: () => void;
 }
 
-function SettingKey({
-  pressed,
-  className,
-  ...props
-}: React.ComponentProps<"button"> & { pressed?: boolean }) {
-  return <button type="button" aria-pressed={pressed} className={cn("key", className)} {...props} />;
+function SettingHint({ text }: { text: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label="Details"
+          className="inline-grid size-5 place-items-center rounded text-muted-foreground/65 transition-colors hover:text-foreground"
+        >
+          <Info className="size-3.5" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs">{text}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -60,7 +83,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [editingTag, setEditingTag] = useState<{ catId: string; oldTag: string } | null>(null);
   const [editingTagDraft, setEditingTagDraft] = useState("");
 
-  // Count how many songs use each tag (case-insensitive) + surface any uncategorized song tags
   const { tagCounts, uncategorizedTags } = useMemo(() => {
     const counts = new Map<string, number>();
     const categorizedLower = new Set<string>();
@@ -92,7 +114,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const name = newCategoryName.trim();
     if (!name) return;
     if (settings.tag_categories.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
-      toast.error(`Category “${name}” already exists`);
+      toast.error(`Group “${name}” already exists`);
       return;
     }
     const nextCat: TagCategory = {
@@ -155,7 +177,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setEditingTag(null);
     if (!clean || clean === oldTag) return;
     await onRenameOrDeleteTag(oldTag, clean);
-    toast(`Renamed tag “${oldTag}” → “${clean}” across library`);
+    toast(`Renamed “${oldTag}” to “${clean}” across library`);
   };
 
   const handleAdoptOrphanTag = async (tag: string) => {
@@ -176,91 +198,80 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      {/* Top Bar */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-4 border-b border-border bg-card px-6 py-3.5">
-        <div className="flex items-center gap-3">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card">
+      {/* Header */}
+      <header className="flex h-13 shrink-0 items-center justify-between gap-4 border-b border-border px-6">
+        <div className="flex items-center gap-2.5">
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+            aria-label="Back to songs"
+            className="studio-chip h-7 px-2"
           >
             <ArrowLeft className="size-3.5" />
-            <span>Back to songs</span>
+            <span>Songs</span>
           </button>
-          <div>
-            <h1 className="type-title">Settings</h1>
-          </div>
+          <h1 className="type-title">Settings</h1>
         </div>
 
-        <div className="keywell" role="tablist" aria-label="Settings sections">
+        <SegmentedControl role="tablist" aria-label="Settings sections">
           {(
             [
               ["tags", "Tags"],
               ["analysis", "Analysis & audio"],
               ["usb", "USB & CDJ"],
-              ["library", "Library & appearance"],
+              ["library", "Library"],
             ] as const
           ).map(([id, label]) => (
-            <SettingKey
+            <SegmentedControlItem
               key={id}
               role="tab"
               aria-selected={activeSection === id}
-              pressed={activeSection === id}
+              active={activeSection === id}
               onClick={() => setActiveSection(id)}
-              className="px-3"
             >
               {label}
-            </SettingKey>
+            </SegmentedControlItem>
           ))}
-        </div>
+        </SegmentedControl>
       </header>
 
-      {/* Main Content Scroll */}
+      {/* Main Content */}
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-          {/* SECTION 1: CUSTOM TAG TAXONOMY */}
+        <div className="mx-auto flex w-full max-w-2xl flex-col gap-5">
+          {/* SECTION 1: TAGS */}
           {activeSection === "tags" && (
             <>
-              <div className="flex flex-wrap items-end justify-between gap-4">
-                <div className="max-w-lg">
-                  <h2 className="type-title">Tag groups & My Tags</h2>
-                  <p className="type-caption mt-0.5 text-muted-foreground">
-                    Define your own DJ tag categories (e.g. Set time, Vibe, Genre, Venue). Tags
-                    sync directly to CDJ My Tags, smart lists, and batch tagging.
-                  </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-1.5">
+                  <h2 className="type-title">Tag groups</h2>
+                  <SettingHint text="Define your own DJ tag categories. Click any tag to rename it across every song in your library; tags export directly to CDJ My Tags and smart lists." />
                 </div>
 
                 <form onSubmit={handleAddCategory} className="flex items-center gap-2">
                   <Input
-                    placeholder="New group (e.g. Venue)…"
+                    placeholder="New group name…"
                     value={newCategoryName}
                     onChange={(e) => setNewCategoryName(e.target.value)}
-                    className="h-8 w-48 text-xs sm:text-[0.8125rem]"
+                    className="h-8 w-44 border-transparent bg-foreground/[0.045] text-[0.8125rem]"
                   />
-                  <Button
+                  <button
                     type="submit"
-                    flat
-                    size="sm"
                     disabled={!newCategoryName.trim()}
-                    className="h-8 px-3 text-xs"
+                    className="portfolio-cta h-8 px-3"
                   >
                     <Plus className="size-3.5" />
                     <span>Add group</span>
-                  </Button>
+                  </button>
                 </form>
               </div>
 
               {settings.tag_categories.length === 0 ? (
-                <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border-strong bg-well px-6 py-10 text-center">
-                  <p className="type-body font-medium">No tag groups yet</p>
-                  <p className="type-caption max-w-sm text-muted-foreground">
-                    Create your own tag groups above, or load the starter club tag groups.
-                  </p>
-                  <Button
-                    variant="outline"
-                    flat
-                    size="xs"
+                <div className="flex flex-col items-center justify-center gap-3 rounded-xl bg-foreground/[0.03] px-6 py-10 text-center">
+                  <p className="type-body font-medium">No tag groups configured</p>
+                  <button
+                    type="button"
+                    className="portfolio-secondary h-8 px-3"
                     onClick={() =>
                       void onUpdateSettings({
                         ...settings,
@@ -268,17 +279,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       })
                     }
                   >
-                    Load starter tag groups
-                  </Button>
+                    Restore starter groups
+                  </button>
                 </div>
               ) : (
-                <div className="flex flex-col gap-3.5">
+                <div className="flex flex-col gap-3">
                   {settings.tag_categories.map((cat) => {
                     const isEditingTitle = editingCategoryId === cat.id;
                     return (
                       <div
                         key={cat.id}
-                        className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4"
+                        className="flex flex-col gap-2.5 rounded-xl bg-foreground/[0.028] p-4"
                       >
                         <div className="flex items-center justify-between gap-3">
                           {isEditingTitle ? (
@@ -294,14 +305,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 value={editingCategoryDraft}
                                 onChange={(e) => setEditingCategoryDraft(e.target.value)}
                                 onBlur={() => void handleSaveCategoryRename(cat.id)}
-                                className="h-7 w-48 text-xs font-semibold"
+                                className="h-7 w-44 text-xs font-semibold"
                               />
                               <Button type="submit" variant="ghost" size="xs">
                                 <Check className="size-3.5" />
                               </Button>
                             </form>
                           ) : (
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5">
                               <h3 className="type-body font-semibold text-foreground">
                                 {cat.name}
                               </h3>
@@ -312,9 +323,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                   setEditingCategoryId(cat.id);
                                   setEditingCategoryDraft(cat.name);
                                 }}
-                                className="grid size-6 place-items-center rounded text-muted-foreground hover:bg-well hover:text-foreground"
+                                className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
                               >
-                                <Pencil className="size-3" />
+                                <PencilSimple className="size-3.5" />
                               </button>
                             </div>
                           )}
@@ -323,10 +334,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             type="button"
                             onClick={() => void handleDeleteCategory(cat)}
                             aria-label={`Delete group ${cat.name}`}
-                            className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                            className="inline-flex h-6.5 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
                           >
-                            <Trash2 className="size-3.5" />
-                            <span>Remove group</span>
+                            <Trash className="size-3.5" />
+                            <span>Remove</span>
                           </button>
                         </div>
 
@@ -360,16 +371,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             return (
                               <div
                                 key={tg}
-                                className="group/tag inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-well ps-2.5 pe-1.5 text-xs font-medium text-foreground"
+                                className="inline-flex h-7 items-center gap-1.5 rounded-md bg-card ps-2.5 pe-1.5 text-xs font-medium text-foreground shadow-2xs dark:bg-white/[0.06] dark:shadow-none"
                               >
                                 <button
                                   type="button"
-                                  title="Click to rename tag across all songs"
+                                  title="Rename tag across library"
                                   onClick={() => {
                                     setEditingTag({ catId: cat.id, oldTag: tg });
                                     setEditingTagDraft(tg);
                                   }}
-                                  className="hover:text-phosphor-ink"
+                                  className="transition-colors hover:text-phosphor-ink"
                                 >
                                   {tg}
                                 </button>
@@ -381,7 +392,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 <button
                                   type="button"
                                   aria-label={`Delete tag ${tg}`}
-                                  title={`Delete “${tg}”`}
                                   onClick={() => {
                                     void onRenameOrDeleteTag(tg, null);
                                     toast(`Deleted tag “${tg}”`);
@@ -399,17 +409,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             className="inline-flex items-center gap-1"
                           >
                             <Input
-                              placeholder="+ Add tag…"
+                              placeholder="Add tag…"
                               value={tagDrafts[cat.id] ?? ""}
                               onChange={(e) =>
                                 setTagDrafts((prev) => ({ ...prev, [cat.id]: e.target.value }))
                               }
-                              className="h-7 w-28 border-dashed bg-transparent px-2 text-xs"
+                              className="h-7 w-24 border-transparent bg-foreground/[0.045] px-2 text-xs"
                             />
                             {(tagDrafts[cat.id] ?? "").trim() && (
-                              <Button type="submit" variant="outline" flat size="xs">
+                              <button type="submit" className="portfolio-secondary h-7 px-2 text-xs">
                                 Add
-                              </Button>
+                              </button>
                             )}
                           </form>
                         </div>
@@ -420,15 +430,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
 
               {uncategorizedTags.length > 0 && (
-                <div className="flex flex-col gap-2 rounded-xl border border-border bg-well p-4">
-                  <div className="type-caption font-semibold">
-                    Tags found on songs (not in a group yet)
-                  </div>
+                <div className="flex flex-col gap-2 rounded-xl bg-foreground/[0.028] p-4">
+                  <div className="type-label">Ungrouped tags on songs</div>
                   <div className="flex flex-wrap gap-1.5">
                     {uncategorizedTags.map((tg) => (
                       <div
                         key={tg}
-                        className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-medium"
+                        className="inline-flex h-7 items-center gap-1.5 rounded-md bg-card px-2.5 text-xs font-medium dark:bg-white/[0.06]"
                       >
                         <span>{tg}</span>
                         <button
@@ -436,7 +444,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           onClick={() => void handleAdoptOrphanTag(tg)}
                           className="text-phosphor-ink hover:underline"
                         >
-                          + Save
+                          Save
                         </button>
                         <button
                           type="button"
@@ -452,38 +460,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               )}
 
-              <div className="flex items-center justify-between border-t border-border pt-3">
-                <span className="type-caption text-muted-foreground">
-                  Tip: Click any tag name above to rename it across your entire song library.
-                </span>
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="ghost"
-                    size="xs"
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  className="studio-chip h-7"
+                  onClick={() =>
+                    void onUpdateSettings({
+                      ...settings,
+                      tag_categories: DEFAULT_STUDIO_SETTINGS.tag_categories,
+                    })
+                  }
+                >
+                  Restore starter tags
+                </button>
+                {settings.tag_categories.length > 0 && (
+                  <button
+                    type="button"
+                    className="studio-chip h-7"
                     onClick={() =>
                       void onUpdateSettings({
                         ...settings,
-                        tag_categories: DEFAULT_STUDIO_SETTINGS.tag_categories,
+                        tag_categories: [],
                       })
                     }
                   >
-                    Restore starter tags
-                  </Button>
-                  {settings.tag_categories.length > 0 && (
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      onClick={() =>
-                        void onUpdateSettings({
-                          ...settings,
-                          tag_categories: [],
-                        })
-                      }
-                    >
-                      Clear all groups
-                    </Button>
-                  )}
-                </div>
+                    Clear groups
+                  </button>
+                )}
               </div>
             </>
           )}
@@ -491,313 +494,235 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {/* SECTION 2: ANALYSIS & AUDIO */}
           {activeSection === "analysis" && (
             <div className="flex flex-col gap-4">
-              <div>
-                <h2 className="type-title">Track analysis & playback</h2>
-                <p className="type-caption mt-0.5 text-muted-foreground">
-                  Control how musical keys, beatgrids, jump points, and preview loudness behave.
-                </p>
-              </div>
+              <h2 className="type-title">Track analysis & playback</h2>
 
-              <div className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-                <div className="flex items-center justify-between gap-6 p-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="type-body font-medium">Musical key format</div>
-                    <p className="type-caption text-muted-foreground">
-                      Choose how keys appear in the song table and player header.
-                    </p>
-                  </div>
-                  <div className="keywell shrink-0">
+              <div className="flex flex-col divide-y divide-border rounded-xl border border-border">
+                <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+                  <span className="type-body font-medium">Musical key format</span>
+                  <SegmentedControl size="sm">
                     {(
                       [
-                        ["both", "8A Am (Both)"],
-                        ["camelot", "8A (Camelot)"],
-                        ["musical", "Am (Musical)"],
+                        ["both", "8A Am"],
+                        ["camelot", "8A"],
+                        ["musical", "Am"],
                       ] as [KeyDisplayMode, string][]
                     ).map(([mode, label]) => (
-                      <SettingKey
+                      <SegmentedControlItem
                         key={mode}
-                        pressed={settings.key_display === mode}
-                        onClick={() =>
-                          void onUpdateSettings({ ...settings, key_display: mode })
-                        }
-                        className="px-2.5"
+                        active={settings.key_display === mode}
+                        onClick={() => void onUpdateSettings({ ...settings, key_display: mode })}
                       >
                         {label}
-                      </SettingKey>
+                      </SegmentedControlItem>
                     ))}
-                  </div>
+                  </SegmentedControl>
                 </div>
 
-                <div className="flex items-center justify-between gap-6 p-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="type-body font-medium">Default beatgrid analyzer</div>
-                    <p className="type-caption text-muted-foreground">
-                      Use Locked for modern club masters, or Fluid for vinyl rips and live drums.
-                    </p>
+                <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="type-body font-medium">Default beatgrid analyzer</span>
+                    <SettingHint text="Electronic locks a steady club tempo; Fluid tracks live tempo drift on vinyl rips, disco, and acoustic drums." />
                   </div>
-                  <div className="keywell shrink-0">
-                    <SettingKey
-                      pressed={settings.default_grid_mode === "electronic"}
+                  <SegmentedControl size="sm">
+                    <SegmentedControlItem
+                      active={settings.default_grid_mode === "electronic"}
                       onClick={() =>
                         void onUpdateSettings({ ...settings, default_grid_mode: "electronic" })
                       }
-                      className="px-3"
                     >
-                      Electronic (Locked)
-                    </SettingKey>
-                    <SettingKey
-                      pressed={settings.default_grid_mode === "fluid"}
+                      Electronic
+                    </SegmentedControlItem>
+                    <SegmentedControlItem
+                      active={settings.default_grid_mode === "fluid"}
                       onClick={() =>
                         void onUpdateSettings({ ...settings, default_grid_mode: "fluid" })
                       }
-                      className="px-3"
                     >
-                      Vinyl & Live (Fluid)
-                    </SettingKey>
-                  </div>
+                      Vinyl & live
+                    </SegmentedControlItem>
+                  </SegmentedControl>
                 </div>
 
-                <div className="flex items-center justify-between gap-6 p-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="type-body font-medium">Auto-place markers on import</div>
-                    <p className="type-caption text-muted-foreground">
-                      Automatically prepare jump points and safe outro loops when adding new music.
-                    </p>
-                  </div>
-                  <div className="keywell shrink-0">
+                <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+                  <span className="type-body font-medium">Auto-place markers on import</span>
+                  <SegmentedControl size="sm">
                     {(
                       [
                         ["beat1", "First beat"],
-                        ["phrases", "Phrases + End loop"],
+                        ["phrases", "Phrases + end loop"],
                         ["none", "None"],
                       ] as const
                     ).map(([mode, label]) => (
-                      <SettingKey
+                      <SegmentedControlItem
                         key={mode}
-                        pressed={settings.auto_cue_on_import === mode}
+                        active={settings.auto_cue_on_import === mode}
                         onClick={() =>
                           void onUpdateSettings({ ...settings, auto_cue_on_import: mode })
                         }
-                        className="px-2.5"
                       >
                         {label}
-                      </SettingKey>
+                      </SegmentedControlItem>
                     ))}
-                  </div>
+                  </SegmentedControl>
                 </div>
 
-                <div className="flex items-center justify-between gap-6 p-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="type-body font-medium">Snap jump points to beat</div>
-                    <p className="type-caption text-muted-foreground">
-                      Quantize saved jump points, bookmarks, and loops to the nearest beat marker.
-                    </p>
-                  </div>
-                  <Switch
+                <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+                  <span className="type-body font-medium">Snap jump points to beat</span>
+                  <CossSwitch
                     checked={settings.quantize_snap_default}
                     onCheckedChange={(v) =>
-                      void onUpdateSettings({ ...settings, quantize_snap_default: v })
+                      void onUpdateSettings({ ...settings, quantize_snap_default: Boolean(v) })
                     }
-                    className="shrink-0 data-[on=true]:bg-phosphor"
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-6 p-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="type-body font-medium">Clean preview volume matching</div>
-                    <p className="type-caption text-muted-foreground">
-                      Gently balances quiet and loud masters during auditioning with zero limiter
-                      pumping.
-                    </p>
+                <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="type-body font-medium">Preview loudness matching</span>
+                    <SettingHint text="Balances quiet vinyl rips and loud club masters cleanly during preview with zero limiter pumping." />
                   </div>
-                  <Switch
+                  <CossSwitch
                     checked={settings.preview_headroom_match}
                     onCheckedChange={(v) =>
-                      void onUpdateSettings({ ...settings, preview_headroom_match: v })
+                      void onUpdateSettings({ ...settings, preview_headroom_match: Boolean(v) })
                     }
-                    className="shrink-0 data-[on=true]:bg-phosphor"
                   />
                 </div>
               </div>
             </div>
           )}
 
-          {/* SECTION 3: USB & CDJ EXPORT DEFAULTS */}
+          {/* SECTION 3: USB & CDJ EXPORT */}
           {activeSection === "usb" && (
             <div className="flex flex-col gap-4">
-              <div>
-                <h2 className="type-title">USB & CDJ export defaults</h2>
-                <p className="type-caption mt-0.5 text-muted-foreground">
-                  Set default compatibility and level-matching rules for your club USB sticks.
-                </p>
-              </div>
+              <h2 className="type-title">USB & CDJ export</h2>
 
-              <div className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-                <div className="flex items-center justify-between gap-6 p-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="type-body font-medium">Default USB label</div>
-                    <p className="type-caption text-muted-foreground">
-                      Shown on CDJ and XDJ player screens when browsing your USB stick.
-                    </p>
-                  </div>
+              <div className="flex flex-col divide-y divide-border rounded-xl border border-border">
+                <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+                  <span className="type-body font-medium">Default USB label</span>
                   <Input
                     value={settings.default_usb_name}
                     onChange={(e) =>
                       void onUpdateSettings({ ...settings, default_usb_name: e.target.value })
                     }
-                    className="h-8 w-44 shrink-0 text-xs font-medium"
+                    className="h-8 w-44 shrink-0 border-transparent bg-foreground/[0.045] text-xs font-medium"
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-6 p-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="type-body font-medium">Support older club players</div>
-                    <p className="type-caption text-muted-foreground">
-                      Auto-converts Bandcamp/DAW WAVs, 88.2/96 kHz masters, and FLACs to universal
-                      44.1 kHz PCM WAV.
-                    </p>
+                <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="type-body font-medium">Support older club players</span>
+                    <SettingHint text="Automatically converts Bandcamp/DAW extensible WAVs, 88.2/96 kHz masters, and FLACs to universal 44.1 kHz 16-bit PCM WAV." />
                   </div>
-                  <Switch
+                  <CossSwitch
                     checked={settings.usb_convert_for_older_cdjs}
                     onCheckedChange={(v) =>
-                      void onUpdateSettings({ ...settings, usb_convert_for_older_cdjs: v })
+                      void onUpdateSettings({
+                        ...settings,
+                        usb_convert_for_older_cdjs: Boolean(v),
+                      })
                     }
-                    className="shrink-0 data-[on=true]:bg-phosphor"
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-6 p-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="type-body font-medium">Match song loudness on USB</div>
-                    <p className="type-caption text-muted-foreground">
-                      Brings up quiet vinyl rips cleanly without clipping so you don’t ride CDJ trim
-                      knobs.
-                    </p>
+                <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="type-body font-medium">Match song loudness on USB</span>
+                    <SettingHint text="True-Peak-safe (-1.0 dBTP) gain normalization so quiet masters play evenly on club mixers without clipping." />
                   </div>
-                  <Switch
+                  <CossSwitch
                     checked={settings.usb_match_loudness}
                     onCheckedChange={(v) =>
-                      void onUpdateSettings({ ...settings, usb_match_loudness: v })
+                      void onUpdateSettings({ ...settings, usb_match_loudness: Boolean(v) })
                     }
-                    className="shrink-0 data-[on=true]:bg-phosphor"
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-6 p-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="type-body font-medium">
-                      Include OneLibrary alongside classic CDJ database
-                    </div>
-                    <p className="type-caption text-muted-foreground">
-                      Lets the same USB stick play seamlessly on CDJ-2000NXS2, CDJ-3000, XDJ-AZ,
-                      Opus-Quad, and CDJ-3000X.
-                    </p>
+                <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="type-body font-medium">Include OneLibrary database</span>
+                    <SettingHint text="Writes both classic export.pdb (CDJ-2000NXS2 / CDJ-3000) and encrypted OneLibrary (XDJ-AZ / Opus-Quad / CDJ-3000X) onto the same drive." />
                   </div>
-                  <Switch
+                  <CossSwitch
                     checked={settings.usb_include_onelibrary}
                     onCheckedChange={(v) =>
-                      void onUpdateSettings({ ...settings, usb_include_onelibrary: v })
+                      void onUpdateSettings({ ...settings, usb_include_onelibrary: Boolean(v) })
                     }
-                    className="shrink-0 data-[on=true]:bg-phosphor"
                   />
                 </div>
               </div>
             </div>
           )}
 
-          {/* SECTION 4: LIBRARY, APPEARANCE & LIVE FEED */}
+          {/* SECTION 4: LIBRARY & APPEARANCE */}
           {activeSection === "library" && (
             <div className="flex flex-col gap-4">
-              <div>
-                <h2 className="type-title">Library, appearance & live feed</h2>
-                <p className="type-caption mt-0.5 text-muted-foreground">
-                  Manage studio theme, OBS/VJ live track feed, file relocation, and open backups.
-                </p>
-              </div>
+              <h2 className="type-title">Library & appearance</h2>
 
-              <div className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-                <div className="flex items-center justify-between gap-6 p-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="type-body font-medium">Appearance</div>
-                    <p className="type-caption text-muted-foreground">
-                      Switch between low-glare club Dark mode and daylight White mode.
-                    </p>
-                  </div>
-                  <div className="keywell shrink-0">
-                    <SettingKey
-                      pressed={isDark}
-                      onClick={() => onSetTheme(true)}
-                      className="gap-1.5 px-3"
-                    >
+              <div className="flex flex-col divide-y divide-border rounded-xl border border-border">
+                <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+                  <span className="type-body font-medium">Theme</span>
+                  <SegmentedControl size="sm">
+                    <SegmentedControlItem active={isDark} onClick={() => onSetTheme(true)}>
                       <Moon className="size-3.5" />
                       <span>Dark</span>
-                    </SettingKey>
-                    <SettingKey
-                      pressed={!isDark}
-                      onClick={() => onSetTheme(false)}
-                      className="gap-1.5 px-3"
-                    >
+                    </SegmentedControlItem>
+                    <SegmentedControlItem active={!isDark} onClick={() => onSetTheme(false)}>
                       <Sun className="size-3.5" />
-                      <span>White</span>
-                    </SettingKey>
-                  </div>
+                      <span>Light</span>
+                    </SegmentedControlItem>
+                  </SegmentedControl>
                 </div>
 
-                <div className="flex items-center justify-between gap-6 p-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="type-body font-medium">Live Now Playing JSON feed</div>
-                    <p className="type-caption text-muted-foreground">
-                      Writes live track metadata to now-playing.json for OBS streams and VJ visuals.
-                    </p>
+                <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="type-body font-medium">Live Now Playing JSON feed</span>
+                    <SettingHint text="Writes live track title, artist, BPM, and key to now-playing.json for OBS overlays and VJ visuals." />
                   </div>
-                  <Switch
+                  <CossSwitch
                     checked={settings.live_now_playing_feed}
                     onCheckedChange={(v) =>
-                      void onUpdateSettings({ ...settings, live_now_playing_feed: v })
+                      void onUpdateSettings({ ...settings, live_now_playing_feed: Boolean(v) })
                     }
-                    className="shrink-0 data-[on=true]:bg-phosphor"
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-6 p-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="type-body font-medium">Relocate moved files & duplicates</div>
-                    <p className="type-caption text-muted-foreground">
-                      Finds renamed songs by BLAKE3 audio fingerprint and merges duplicate copies.
-                    </p>
+                <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="type-body font-medium">Relocate moved files & duplicates</span>
+                    <SettingHint text="Finds renamed or moved audio files by BLAKE3 audio fingerprint and merges duplicate copies onto lossless masters." />
                   </div>
                   <Button
-                    variant="outline"
-                    flat
+                    variant="secondary"
                     size="sm"
                     loading={maintainBusy}
                     onClick={() => void onMaintainLibrary()}
-                    className="shrink-0"
+                    className="portfolio-secondary h-8 shrink-0 px-3"
                   >
                     Relocate & clean
                   </Button>
                 </div>
 
-                <div className="flex items-center justify-between gap-6 p-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="type-body font-medium">Open library backups</div>
-                    <p className="type-caption text-muted-foreground">
-                      Export all songs, jump points, playlists, tags, and track pairs — zero cloud
-                      subscription.
-                    </p>
+                <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="type-body font-medium">Library backups</span>
+                    <SettingHint text="Export your full collection, jump points, playlists, tags, and track pairs to open JSON or Rekordbox XML." />
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    <Button variant="outline" flat size="sm" onClick={() => void onExportBackup()}>
-                      Save JSON backup
-                    </Button>
-                    <Button
-                      variant="outline"
-                      flat
-                      size="sm"
-                      onClick={() => void onExportRekordboxXml()}
+                    <button
+                      type="button"
+                      onClick={() => void onExportBackup()}
+                      className="portfolio-secondary h-8 px-3"
                     >
-                      Save Rekordbox XML
-                    </Button>
+                      Save JSON
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onExportRekordboxXml()}
+                      className="portfolio-secondary h-8 px-3"
+                    >
+                      Save XML
+                    </button>
                   </div>
                 </div>
               </div>

@@ -10,40 +10,40 @@ const THEME_DARK = {
   phosphor: "#ff5a26",
   hotCue: "#fb923c",
   curveCore: "#ff7a42",
-  highTransient: "rgba(236,234,229,0.88)",
-  bodyStops: ["#a8744a", "#5e5048", "#45403c"] as const,
-  memory: "#c9c6bf",
-  played: "rgba(9,10,12,0.56)",
-  axis: "rgba(255,255,255,0.07)",
+  highTransient: "rgba(242,242,240,0.88)",
+  bodyStops: ["#9c6e49", "#594e47", "#3f3b38"] as const,
+  memory: "#c4c4c0",
+  played: "rgba(8,8,8,0.56)",
+  axis: "rgba(255,255,255,0.065)",
   downbeat: "rgba(255,255,255,0.085)",
-  beat: "rgba(255,255,255,0.032)",
+  beat: "rgba(255,255,255,0.03)",
   rulerRgb: "255,255,255",
-  rulerAlpha: 0.36,
-  overviewRest: "rgba(255,255,255,0.20)",
-  overviewPlayed: "rgba(236,234,229,0.74)",
+  rulerAlpha: 0.38,
+  overviewRest: "rgba(255,255,255,0.18)",
+  overviewPlayed: "rgba(242,242,240,0.74)",
 };
 
 const THEME_WHITE = {
-  phosphor: "#e84a18",
-  hotCue: "#d94111",
-  curveCore: "#e84a18",
-  highTransient: "rgba(15,23,42,0.82)",
-  bodyStops: ["#64748b", "#94a3b8", "#cbd5e1"] as const,
-  memory: "#475569",
-  played: "rgba(246,247,249,0.56)",
-  axis: "rgba(15,23,42,0.09)",
-  downbeat: "rgba(15,23,42,0.11)",
-  beat: "rgba(15,23,42,0.045)",
-  rulerRgb: "15,23,42",
-  rulerAlpha: 0.44,
-  overviewRest: "rgba(15,23,42,0.18)",
-  overviewPlayed: "rgba(15,23,42,0.72)",
+  phosphor: "#e44816",
+  hotCue: "#d43f10",
+  curveCore: "#e44816",
+  highTransient: "rgba(23,23,23,0.82)",
+  bodyStops: ["#575755", "#8c8c89", "#c7c7c4"] as const,
+  memory: "#525252",
+  played: "rgba(248,248,247,0.58)",
+  axis: "rgba(23,23,23,0.075)",
+  downbeat: "rgba(23,23,23,0.1)",
+  beat: "rgba(23,23,23,0.038)",
+  rulerRgb: "23,23,23",
+  rulerAlpha: 0.42,
+  overviewRest: "rgba(23,23,23,0.16)",
+  overviewPlayed: "rgba(23,23,23,0.72)",
 };
 
 const phosphor = (alpha: number, dark = true) =>
-  dark ? `rgba(255,90,38,${alpha})` : `rgba(232,74,24,${alpha})`;
+  dark ? `rgba(255,90,38,${alpha})` : `rgba(228,72,22,${alpha})`;
 
-const FONT = `"Geist Mono", ui-monospace, "SF Mono", Menlo, monospace`;
+const FONT = `"Switzer", "InterVariable", -apple-system, BlinkMacSystemFont, system-ui, sans-serif`;
 
 // Layout, in CSS pixels.
 const RULER_H = 20;
@@ -515,7 +515,7 @@ export class WaveformRenderer {
         const beamClear = Math.min(1, Math.max(0, (Math.abs(bx + 12 * u - needle) - 8 * u) / (16 * u)));
         if (beamClear > 0.02) {
           ctx.fillStyle = `rgba(${palette.rulerRgb},${(palette.rulerAlpha * beamClear).toFixed(3)})`;
-          ctx.fillText(`${b / 4 + 1}.1`, bx + 5 * u, top / 2 + u);
+          ctx.fillText(`${b / 4 + 1}`, bx + 5 * u, top / 2 + u);
         }
       }
     }
@@ -559,7 +559,7 @@ export class WaveformRenderer {
       if (cx < -160 * u || cx > width) continue;
       const hot = cue.hot_cue >= 1;
       const name = hot ? String.fromCharCode(64 + cue.hot_cue) : "M";
-      const label = cue.comment ? `${name} · ${cue.comment}` : name;
+      const label = cue.comment ? `${name}  ${cue.comment}` : name;
       ctx.fillStyle = hot ? palette.hotCue : palette.memory;
       ctx.fillRect(cx, top, u, height - top);
 

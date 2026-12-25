@@ -1,4 +1,4 @@
-import { IconCheck, IconChevronDown, IconChevronUp } from '@tabler/icons-react'
+import { CaretDown, CaretUp, Check } from '@phosphor-icons/react'
 import * as React from 'react'
 import { Select as SelectPrimitive } from '@base-ui/react/select'
 
@@ -87,7 +87,7 @@ function SelectTrigger({
     >
       {children}
       <SelectPrimitive.Icon
-        render={<IconChevronDown className="pointer-events-none size-4 text-muted-foreground" />}
+        render={<CaretDown className="pointer-events-none size-4 text-muted-foreground" />}
       />
     </SelectPrimitive.Trigger>
   )
@@ -174,7 +174,7 @@ function SelectItem({ className, children, ...props }: SelectPrimitive.Item.Prop
           <span className="pointer-events-none absolute end-2 flex size-4 items-center justify-center" />
         }
       >
-        <IconCheck className="pointer-events-none" />
+        <Check className="pointer-events-none" weight="bold" />
       </SelectPrimitive.ItemIndicator>
     </SelectPrimitive.Item>
   )
@@ -203,7 +203,7 @@ function SelectScrollUpButton({
       )}
       {...props}
     >
-      <IconChevronUp />
+      <CaretUp />
     </SelectPrimitive.ScrollUpArrow>
   )
 }
@@ -221,7 +221,7 @@ function SelectScrollDownButton({
       )}
       {...props}
     >
-      <IconChevronDown />
+      <CaretDown />
     </SelectPrimitive.ScrollDownArrow>
   )
 }

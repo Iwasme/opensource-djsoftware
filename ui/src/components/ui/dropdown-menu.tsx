@@ -1,4 +1,4 @@
-import { IconCheck, IconChevronRight } from '@tabler/icons-react'
+import { CaretRight, Check } from '@phosphor-icons/react'
 import * as React from 'react'
 import { useDirection } from '@base-ui/react/direction-provider'
 import { Menu as MenuPrimitive } from '@base-ui/react/menu'
@@ -29,7 +29,7 @@ const SIZES = {
 
     inset: 'data-inset:ps-8',
     icon: "[&_svg:not([class*='size-'])]:size-4",
-    label: 'px-2.5 pt-1.5 pb-1 text-[0.6875rem] tracking-[0.055em] uppercase font-semibold',
+    label: 'px-2.5 pt-1.5 pb-1 text-xs font-medium',
     separator: '-mx-1.5 my-1.5',
     shortcut: 'text-xs',
   },
@@ -258,7 +258,7 @@ function DropdownMenuSubTrigger({
       {...props}
     >
       {children}
-      <IconChevronRight className="ms-auto rtl:-scale-x-100" />
+      <CaretRight className="ms-auto rtl:-scale-x-100" />
     </MenuPrimitive.SubmenuTrigger>
   )
 }
@@ -515,14 +515,14 @@ function DropdownMenuCheckboxItem({
           className="grid size-5 shrink-0 place-items-center rounded-full border border-input transition-colors duration-150 ease-out group-data-checked/dropdown-menu-checkbox-item:border-transparent group-data-checked/dropdown-menu-checkbox-item:bg-primary motion-reduce:transition-none [&_svg]:stroke-primary-foreground"
         >
           <MenuPrimitive.CheckboxItemIndicator className="grid">
-            <IconCheck className="size-3.5" />
+            <Check className="size-3.5" weight="bold" />
           </MenuPrimitive.CheckboxItemIndicator>
         </span>
       ) : null}
       {mark === 'check' ? (
         <span className={cn('pointer-events-none absolute', size.mark)}>
           <MenuPrimitive.CheckboxItemIndicator>
-            <IconCheck />
+            <Check weight="bold" />
           </MenuPrimitive.CheckboxItemIndicator>
         </span>
       ) : null}
@@ -566,7 +566,7 @@ function DropdownMenuRadioItem({
       {marked ? (
         <span className={cn('pointer-events-none absolute', size.mark)}>
           <MenuPrimitive.RadioItemIndicator>
-            <IconCheck />
+            <Check weight="bold" />
           </MenuPrimitive.RadioItemIndicator>
         </span>
       ) : null}
@@ -596,7 +596,7 @@ function DropdownMenuShortcut({ className, ...props }: React.ComponentProps<'spa
       data-slot="dropdown-menu-shortcut"
 
       className={cn(
-        'ms-auto tracking-widest text-muted-foreground rtl:tracking-normal',
+        'ms-auto text-muted-foreground',
         size.shortcut,
         className,
       )}
