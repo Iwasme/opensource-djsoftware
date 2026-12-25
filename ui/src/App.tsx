@@ -1,21 +1,27 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { motion, MotionConfig } from "motion/react";
 import { toast } from "sonner";
 import {
   ChevronRight,
   Disc3,
   Folder,
+  GripVertical,
   HardDrive,
   ListMusic,
   Moon,
   MoreHorizontal,
+  Music2,
   Pause,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
+  Sparkles,
   Star,
   Sun,
+  Upload,
   X,
 } from "lucide-react";
 
@@ -44,7 +50,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-import { FerriteApi } from "./api";
+import { FerriteApi, isTauriRuntime } from "./api";
 import { DeckAudio, type LoopRange } from "./deckAudio";
 import { JogRing } from "./JogRing";
 import {
@@ -60,7 +66,6 @@ import {
 } from "./types";
 import { WebGpuWaveform } from "./WebGpuWaveform";
 
-/** Hardware cue colors written into the exported CDJ database. */
 const HOT_CUE_COLORS: TrackColorName[] = [
   "Green",
   "Red",
@@ -107,28 +112,35 @@ function NavItem({
   label,
   count,
   active,
+  dropPlaylistId,
+  isDropHover,
   onSelect,
 }: {
   icon: React.ReactNode;
   label: string;
   count: number;
   active: boolean;
+  dropPlaylistId?: number;
+  isDropHover?: boolean;
   onSelect: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onSelect}
+      data-drop-playlist-id={dropPlaylistId}
+      data-drop-playlist-name={dropPlaylistId ? label : undefined}
       aria-current={active ? "page" : undefined}
       title={label}
       className={cn(
         "type-body relative flex h-8 w-full items-center gap-2 rounded-lg px-2 transition-colors duration-150",
         active
           ? "font-semibold text-foreground"
-          : "font-normal text-sidebar-foreground hover:bg-sidebar-accent/55 hover:text-foreground"
+          : "font-normal text-sidebar-foreground hover:bg-sidebar-accent/55 hover:text-foreground",
+        isDropHover && "bg-phosphor/15 text-foreground ring-1 ring-phosphor"
       )}
     >
-      {active && (
+      {active && !isDropHover && (
         <motion.span
           layoutId="sidebar-active-pill"
           transition={{ type: "spring", duration: 0.24, bounce: 0 }}
@@ -138,14 +150,14 @@ function NavItem({
       <span
         className={cn(
           "relative z-10 shrink-0",
-          active ? "text-phosphor-ink" : "text-muted-foreground"
+          active || isDropHover ? "text-phosphor-ink" : "text-muted-foreground"
         )}
       >
         {icon}
       </span>
       <span className="relative z-10 flex-1 truncate text-start">{label}</span>
       <span className="relative z-10 text-xs font-medium text-muted-foreground tabular-nums">
-        {count}
+        {isDropHover ? "+1" : count}
       </span>
     </button>
   );
@@ -203,7 +215,6 @@ export const App: React.FC = () => {
   const [newCrateName, setNewCrateName] = useState("");
 
   const [usbTarget, setUsbTarget] = useState<UsbVolumeCandidate | null>(null);
-  // Default ON so every track plays reliably on older club CDJs out of the box.
   const [convertForOlderPlayers, setConvertForOlderPlayers] = useState(true);
   const [usbBusy, setUsbBusy] = useState(false);
   const [auditBusy, setAuditBusy] = useState(false);
@@ -212,17 +223,32 @@ export const App: React.FC = () => {
 
   const [importAudioInput, setImportAudioInput] = useState("");
   const [importXmlInput, setImportXmlInput] = useState("");
+  const [analyzingStatus, setAnalyzingStatus] = useState<string | null>(null);
+  const [appleSyncBusy, setAppleSyncBusy] = useState(false);
+
+  // External Finder / OS file drag-and-drop state
+  const [isExternalFileDrag, setIsExternalFileDrag] = useState(false);
+
+  // Internal 120fps pointer-driven Song -> Playlist / Deck drag-and-drop state
+  const [draggedTrack, setDraggedTrack] = useState<Track | null>(null);
+  const [hoverDropPlaylistId, setHoverDropPlaylistId] = useState<number | null>(null);
+  const [hoverDropPlaylistName, setHoverDropPlaylistName] = useState<string | null>(null);
+  const [hoverDropDeck, setHoverDropDeck] = useState(false);
+  const dragChipRef = useRef<HTMLDivElement>(null);
+  const suppressNextRowClickRef = useRef(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const audioFilePickerRef = useRef<HTMLInputElement>(null);
   const timecodeRef = useRef<HTMLSpanElement>(null);
   const remainingRef = useRef<HTMLSpanElement>(null);
   const deckRequestRef = useRef(0);
+  const selectedPlaylistIdRef = useRef<number | null>(null);
+  selectedPlaylistIdRef.current = selectedPlaylistId;
 
-  const toggleTheme = () => {
+  const setTheme = (nextDark: boolean) => {
+    if (nextDark === isDark) return;
     const root = document.documentElement;
     root.classList.add("theme-switching");
-    const nextDark = !isDark;
     root.classList.toggle("dark", nextDark);
     setIsDark(nextDark);
     void root.offsetHeight;
@@ -230,6 +256,18 @@ export const App: React.FC = () => {
       root.classList.remove("theme-switching");
     });
   };
+
+  const refreshLibraryState = useCallback(async (loadFirstTrack = false) => {
+    const fresh = await FerriteApi.bootstrap();
+    setTracks(fresh.tracks);
+    setPlaylists(fresh.playlists);
+    setUsbVolumes(fresh.usb_volumes);
+    if (loadFirstTrack && fresh.tracks[0]) {
+      const full = await FerriteApi.loadDeckTrack(fresh.tracks[0].id);
+      setActiveTrack(full);
+    }
+    return fresh;
+  }, []);
 
   useEffect(() => {
     FerriteApi.bootstrap()
@@ -260,7 +298,6 @@ export const App: React.FC = () => {
     deck.loop = activeLoop;
   }, [deck, activeLoop]);
 
-  // Direct DOM updates on every animation frame — zero React renders during playback.
   useEffect(() => {
     const { clock } = deck;
     let shownTime = "";
@@ -278,6 +315,119 @@ export const App: React.FC = () => {
       }
     });
   }, [deck]);
+
+  // Native macOS Tauri Webview file/folder drag-and-drop listener
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | null = null;
+    getCurrentWebview()
+      .onDragDropEvent(async (event) => {
+        const { payload } = event;
+        if (payload.type === "enter") {
+          setIsExternalFileDrag(true);
+        } else if (payload.type === "leave") {
+          setIsExternalFileDrag(false);
+        } else if (payload.type === "drop") {
+          setIsExternalFileDrag(false);
+          if (!payload.paths || payload.paths.length === 0) return;
+          setAnalyzingStatus("Analyzing key, BPM & Rekordbox waveforms…");
+          try {
+            const [trackCount, playlistCount] = await FerriteApi.importPathsBatch(
+              payload.paths,
+              selectedPlaylistIdRef.current
+            );
+            await refreshLibraryState(trackCount > 0);
+            if (trackCount > 0) {
+              toast.success(
+                playlistCount > 0
+                  ? `Analyzed ${trackCount} songs and ${playlistCount} playlists`
+                  : `Analyzed ${trackCount} ${trackCount === 1 ? "song" : "songs"} (key, BPM & Rekordbox waveform ready)`
+              );
+            } else {
+              toast.error("No supported audio or XML files found in dropped items");
+            }
+          } catch (err) {
+            toast.error(`Import failed: ${String(err)}`);
+          } finally {
+            setAnalyzingStatus(null);
+          }
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      unlisten?.();
+    };
+  }, [refreshLibraryState]);
+
+  // Browser HTML5 file drag-and-drop listener (for web preview & dropped File blobs)
+  useEffect(() => {
+    let dragDepth = 0;
+    const hasFiles = (e: DragEvent) =>
+      Array.from(e.dataTransfer?.types ?? []).includes("Files");
+
+    const onDragEnter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth++;
+      setIsExternalFileDrag(true);
+    };
+    const onDragOver = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) setIsExternalFileDrag(false);
+    };
+    const onDrop = async (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth = 0;
+      setIsExternalFileDrag(false);
+      // In Tauri runtime, getCurrentWebview().onDragDropEvent handles real filesystem paths directly.
+      if (isTauriRuntime()) return;
+
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      if (files.length === 0) return;
+      setAnalyzingStatus("Analyzing key, BPM & Rekordbox waveforms…");
+      try {
+        let latest: Track | null = null;
+        for (const file of files) {
+          latest = await FerriteApi.importBrowserAudioFile(file, selectedPlaylistIdRef.current);
+        }
+        const fresh = await FerriteApi.bootstrap();
+        setTracks(fresh.tracks);
+        setPlaylists(fresh.playlists);
+        if (latest) {
+          setActiveTrack(latest);
+        }
+        toast.success(
+          `Analyzed ${files.length} ${files.length === 1 ? "song" : "songs"} (key, BPM & waveform ready)`
+        );
+      } catch (err) {
+        toast.error(String(err));
+      } finally {
+        setAnalyzingStatus(null);
+      }
+    };
+
+    window.addEventListener("dragenter", onDragEnter);
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragenter", onDragEnter);
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, []);
 
   const togglePlay = () => {
     if (!activeTrack) return;
@@ -331,6 +481,89 @@ export const App: React.FC = () => {
     setTracks((prev) =>
       prev.map((t) => (t.id === updated.id ? { ...updated, waveform: t.waveform } : t))
     );
+  };
+
+  // Pointer-driven 120fps Song Row Drag -> Playlist or Deck
+  const beginRowPointerDrag = (e: React.PointerEvent<HTMLElement>, tr: Track) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("button, [role='menuitem']")) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let active = false;
+    let targetPlId: number | null = null;
+    let targetPlName: string | null = null;
+    let overDeck = false;
+
+    const positionChip = (cx: number, cy: number) => {
+      if (dragChipRef.current) {
+        dragChipRef.current.style.transform = `translate3d(${cx + 14}px, ${cy - 14}px, 0)`;
+      }
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (!active) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+        active = true;
+        suppressNextRowClickRef.current = true;
+        setDraggedTrack(tr);
+        requestAnimationFrame(() => positionChip(ev.clientX, ev.clientY));
+      } else {
+        positionChip(ev.clientX, ev.clientY);
+      }
+
+      const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+      const plEl = hit?.closest<HTMLElement>("[data-drop-playlist-id]");
+      const deckEl = hit?.closest<HTMLElement>("[data-drop-deck='true']");
+
+      const nextPlId = plEl ? Number(plEl.dataset.dropPlaylistId) : null;
+      const nextPlName = plEl?.dataset.dropPlaylistName ?? null;
+      const nextDeck = Boolean(deckEl) && nextPlId === null;
+
+      if (nextPlId !== targetPlId) {
+        targetPlId = nextPlId;
+        targetPlName = nextPlName;
+        setHoverDropPlaylistId(nextPlId);
+        setHoverDropPlaylistName(nextPlName);
+      }
+      if (nextDeck !== overDeck) {
+        overDeck = nextDeck;
+        setHoverDropDeck(nextDeck);
+      }
+    };
+
+    const finish = async () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+
+      if (!active) return;
+
+      const droppedPlId = targetPlId;
+      const droppedPlName = targetPlName;
+      const droppedDeck = overDeck;
+
+      setDraggedTrack(null);
+      setHoverDropPlaylistId(null);
+      setHoverDropPlaylistName(null);
+      setHoverDropDeck(false);
+
+      setTimeout(() => {
+        suppressNextRowClickRef.current = false;
+      }, 40);
+
+      if (droppedPlId !== null) {
+        const nextPls = await FerriteApi.addTrackToCrate(droppedPlId, tr.id);
+        setPlaylists(nextPls);
+        toast.success(`Added “${tr.title}” to ${droppedPlName ?? "playlist"}`);
+      } else if (droppedDeck) {
+        await selectTrackForDeck(tr.id, true);
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
   };
 
   const handleHotCuePad = async (padNum: number, clear: boolean) => {
@@ -502,7 +735,6 @@ export const App: React.FC = () => {
       const rep = await FerriteApi.exportCdjUsb(usbTarget.path, {
         device_name: usbTarget.name || "CLUB_USB",
         allow_flac: !convertForOlderPlayers,
-        // Always include OneLibrary automatically so both modern and legacy players work seamlessly.
         include_onelibrary: true,
         selected_playlist_ids: null,
       });
@@ -527,6 +759,15 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleExportRekordboxXml = async () => {
+    try {
+      const savedPath = await FerriteApi.exportRekordboxXml();
+      toast.success(`Saved Rekordbox XML to ${savedPath}`);
+    } catch (err) {
+      toast.error(`XML export failed: ${String(err)}`);
+    }
+  };
+
   const handleCreatePlaylist = async (e: React.FormEvent) => {
     e.preventDefault();
     const name = newCrateName.trim();
@@ -540,6 +781,25 @@ export const App: React.FC = () => {
 
   const handleRate = async (trackId: number, rating: number) => {
     syncUpdatedTrack(await FerriteApi.updateTrackPrep({ track_id: trackId, rating }));
+  };
+
+  const handleReanalyzeTrack = async (tr: Track) => {
+    setAnalyzingStatus(`Analyzing key & BPM for “${tr.title}”…`);
+    try {
+      const analyzed = await FerriteApi.reanalyzeTrack(tr.id);
+      setTracks((prev) => prev.map((t) => (t.id === analyzed.id ? analyzed : t)));
+      if (activeTrack?.id === analyzed.id) {
+        setActiveTrack(analyzed);
+      }
+      const keyLabel = analyzed.key ? CAMELOT_MAP[analyzed.key.id]?.camelot ?? "" : "";
+      toast.success(
+        `Analyzed “${analyzed.title}” — ${analyzed.bpm.toFixed(1)} BPM · ${keyLabel}`
+      );
+    } catch (err) {
+      toast.error(`Analysis failed: ${String(err)}`);
+    } finally {
+      setAnalyzingStatus(null);
+    }
   };
 
   const handleTogglePlaylistTrack = async (
@@ -556,56 +816,117 @@ export const App: React.FC = () => {
     }
   };
 
+  const triggerBrowseFiles = async () => {
+    if (isTauriRuntime()) {
+      setAnalyzingStatus("Analyzing key, BPM & Rekordbox waveforms…");
+      try {
+        const [trackCount, playlistCount] = await FerriteApi.pickAndImportAudio(
+          selectedPlaylistId
+        );
+        if (trackCount > 0 || playlistCount > 0) {
+          await refreshLibraryState(trackCount > 0);
+          setShowImportDialog(false);
+          toast.success(
+            `Analyzed ${trackCount} ${trackCount === 1 ? "song" : "songs"} (key, BPM & Rekordbox waveform ready)`
+          );
+        }
+      } catch (err) {
+        toast.error(String(err));
+      } finally {
+        setAnalyzingStatus(null);
+      }
+    } else {
+      audioFilePickerRef.current?.click();
+    }
+  };
+
   const handlePickLocalAudioFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
     e.target.value = "";
     if (files.length === 0) return;
+    setAnalyzingStatus("Analyzing key, BPM & Rekordbox waveforms…");
     try {
       let latest: Track | null = null;
       for (const file of files) {
-        latest = await FerriteApi.importBrowserAudioFile(file);
+        latest = await FerriteApi.importBrowserAudioFile(file, selectedPlaylistId);
       }
       const fresh = await FerriteApi.bootstrap();
       setTracks(fresh.tracks);
-      if (latest) await selectTrackForDeck(latest.id);
+      setPlaylists(fresh.playlists);
+      if (latest) setActiveTrack(latest);
       setShowImportDialog(false);
+      const keyTxt = latest?.key ? CAMELOT_MAP[latest.key.id]?.camelot ?? "" : "";
       toast.success(
-        files.length === 1 ? `Added “${files[0].name}”` : `Added ${files.length} songs`
+        files.length === 1 && latest
+          ? `Analyzed “${latest.title}” — ${latest.bpm.toFixed(1)} BPM · ${keyTxt}`
+          : `Analyzed ${files.length} songs`
       );
     } catch (err) {
       toast.error(String(err));
+    } finally {
+      setAnalyzingStatus(null);
+    }
+  };
+
+  const handleSyncAppleMusic = async () => {
+    if (appleSyncBusy) return;
+    setAppleSyncBusy(true);
+    setAnalyzingStatus("Syncing Apple Music / iTunes & analyzing keys…");
+    try {
+      const [trackCount, playlistCount] = await FerriteApi.syncAppleMusic();
+      await refreshLibraryState(false);
+      if (trackCount > 0 || playlistCount > 0) {
+        setShowImportDialog(false);
+        toast.success(
+          `Synced ${trackCount} songs and ${playlistCount} ${playlistCount === 1 ? "playlist" : "playlists"} from Apple Music`
+        );
+      }
+    } catch (err) {
+      toast.error(`Apple Music sync failed: ${String(err)}`);
+    } finally {
+      setAppleSyncBusy(false);
+      setAnalyzingStatus(null);
     }
   };
 
   const handleImportAudio = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!importAudioInput.trim()) return;
+    setAnalyzingStatus("Analyzing key, BPM & Rekordbox waveform…");
     try {
       const tr = await FerriteApi.importAudioPath(importAudioInput);
+      if (selectedPlaylistId !== null) {
+        await FerriteApi.addTrackToCrate(selectedPlaylistId, tr.id);
+      }
       const fresh = await FerriteApi.bootstrap();
       setTracks(fresh.tracks);
+      setPlaylists(fresh.playlists);
       await selectTrackForDeck(tr.id);
       setImportAudioInput("");
       setShowImportDialog(false);
-      toast.success(`Added “${tr.title}”`);
+      const keyTxt = tr.key ? CAMELOT_MAP[tr.key.id]?.camelot ?? "" : "";
+      toast.success(`Analyzed “${tr.title}” — ${tr.bpm.toFixed(1)} BPM · ${keyTxt}`);
     } catch (err) {
       toast.error(String(err));
+    } finally {
+      setAnalyzingStatus(null);
     }
   };
 
   const handleImportXml = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!importXmlInput.trim()) return;
+    setAnalyzingStatus("Importing library & analyzing tracks…");
     try {
       const [trackCount, playlistCount] = await FerriteApi.importRekordboxXml(importXmlInput);
-      const fresh = await FerriteApi.bootstrap();
-      setTracks(fresh.tracks);
-      setPlaylists(fresh.playlists);
+      await refreshLibraryState(false);
       setImportXmlInput("");
       setShowImportDialog(false);
       toast.success(`Imported ${trackCount} songs and ${playlistCount} playlists`);
     } catch (err) {
       toast.error(String(err));
+    } finally {
+      setAnalyzingStatus(null);
     }
   };
 
@@ -615,7 +936,6 @@ export const App: React.FC = () => {
   const selectedPlaylist = userPlaylists.find((p) => p.id === selectedPlaylistId);
   const isFiltered = harmonicOnly || searchQuery.trim() !== "";
 
-  // Group playlists cleanly into folders + top-level playlists for unmistakable sidebar hierarchy.
   const folders = useMemo(() => playlists.filter((p) => p.is_folder), [playlists]);
   const rootPlaylists = useMemo(
     () => playlists.filter((p) => !p.is_folder && p.parent_id === 0),
@@ -624,41 +944,93 @@ export const App: React.FC = () => {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
+      <div className="relative flex h-dvh w-full overflow-hidden bg-background text-foreground">
+        {/* Hidden Browser Audio File Input */}
+        <input
+          ref={audioFilePickerRef}
+          type="file"
+          multiple
+          accept="audio/*,.wav,.flac,.aiff,.aif,.mp3,.m4a"
+          className="sr-only"
+          onChange={(e) => void handlePickLocalAudioFiles(e)}
+        />
+
+        {/* Floating 120fps Drag Chip when dragging a song onto Playlists or Player */}
+        {draggedTrack && (
+          <div
+            ref={dragChipRef}
+            className="pointer-events-none fixed top-0 left-0 z-[120] flex items-center gap-2 rounded-lg border border-border-strong bg-popover/95 px-3 py-1.5 shadow-xl backdrop-blur-md"
+          >
+            <span className="led size-1.5" />
+            <span className="type-caption max-w-[200px] truncate font-semibold text-foreground">
+              {draggedTrack.title}
+            </span>
+            {hoverDropPlaylistName && (
+              <span className="type-caption font-medium text-phosphor-ink">
+                → {hoverDropPlaylistName}
+              </span>
+            )}
+            {hoverDropDeck && (
+              <span className="type-caption font-medium text-phosphor-ink">→ Play on deck</span>
+            )}
+          </div>
+        )}
+
+        {/* Full-Window Finder / OS File Drag & Drop Overlay */}
+        {isExternalFileDrag && (
+          <div className="pointer-events-none fixed inset-3 z-[110] flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-phosphor bg-background/88 backdrop-blur-md">
+            <Upload className="size-7 text-phosphor-ink" />
+            <div className="type-title">
+              {selectedPlaylist
+                ? `Drop songs to analyze & add to “${selectedPlaylist.name}”`
+                : "Drop songs, folders, or XML libraries"}
+            </div>
+            <p className="type-caption text-muted-foreground">
+              Automatically detects musical key, BPM, beatgrid, and Rekordbox CDJ waveforms
+            </p>
+          </div>
+        )}
+
         {/* ZONE 1 — LEFT NAVIGATION & USB SIDEBAR */}
-        <aside className="flex w-[216px] shrink-0 flex-col border-e border-border bg-sidebar lg:w-[244px]">
-          {/* App Brand & Theme Toggle */}
-          <div className="flex h-12 shrink-0 items-center justify-between px-4">
-            <div className="flex items-center gap-2">
+        <aside className="flex w-[220px] shrink-0 flex-col border-e border-border bg-sidebar lg:w-[248px]">
+          {/* App Brand & Explicit Dark / White Theme Switch */}
+          <div className="flex h-12 shrink-0 items-center justify-between px-3.5">
+            <div className="flex items-center gap-2 ps-0.5">
               <span className="text-[0.9375rem] leading-none font-semibold tracking-[-0.02em]">
                 Ferrite
               </span>
               <span className="led size-1.5" aria-hidden />
             </div>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={toggleTheme}
-                  aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
-                  className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                >
-                  {isDark ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="right">
-                {isDark ? "Light theme" : "Dark theme"}
-              </TooltipContent>
-            </Tooltip>
+
+            <div className="keywell" role="group" aria-label="Appearance">
+              <Key
+                pressed={isDark}
+                onClick={() => setTheme(true)}
+                aria-label="Dark theme"
+                className="h-6 gap-1 px-2 text-[0.6875rem]"
+              >
+                <Moon className="size-3" />
+                <span>Dark</span>
+              </Key>
+              <Key
+                pressed={!isDark}
+                onClick={() => setTheme(false)}
+                aria-label="White theme"
+                className="h-6 gap-1 px-2 text-[0.6875rem]"
+              >
+                <Sun className="size-3" />
+                <span>White</span>
+              </Key>
+            </div>
           </div>
 
           <nav
             aria-label="Music library"
-            className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-2.5 pt-2 pb-5"
+            className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-2.5 pt-2 pb-5"
           >
-            {/* Segment A: Library */}
+            {/* Segment A: Library & Apple Music / iTunes Bridge */}
             <div className="flex flex-col gap-1">
-              <div className="type-overline px-2.5 pb-1">Library</div>
+              <div className="type-overline px-2 pb-1">Library</div>
               <NavItem
                 icon={<Disc3 className="size-4" />}
                 label="All songs"
@@ -666,11 +1038,23 @@ export const App: React.FC = () => {
                 active={selectedPlaylistId === null}
                 onSelect={() => setSelectedPlaylistId(null)}
               />
+              <button
+                type="button"
+                disabled={appleSyncBusy}
+                onClick={() => void handleSyncAppleMusic()}
+                className="type-caption group flex h-8 w-full items-center gap-2 rounded-lg px-2 font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent/55 hover:text-foreground"
+              >
+                <Music2 className="size-3.5 shrink-0 text-muted-foreground group-hover:text-phosphor-ink" />
+                <span className="flex-1 truncate text-start">Apple Music / iTunes</span>
+                <span className="text-xs text-muted-foreground group-hover:text-foreground">
+                  {appleSyncBusy ? "Syncing…" : "Sync"}
+                </span>
+              </button>
             </div>
 
-            {/* Segment B: Playlists & Folders */}
+            {/* Segment B: Playlists & Folders (Drop targets for dragged songs!) */}
             <div className="flex flex-col gap-1">
-              <div className="flex items-center justify-between px-2.5 pb-1">
+              <div className="flex items-center justify-between px-2 pb-1">
                 <span className="type-overline">Playlists</span>
                 <Popover open={cratePopoverOpen} onOpenChange={setCratePopoverOpen}>
                   <PopoverTrigger asChild>
@@ -753,6 +1137,8 @@ export const App: React.FC = () => {
                             label={pl.name}
                             count={pl.track_ids.length}
                             active={selectedPlaylistId === pl.id}
+                            dropPlaylistId={pl.id}
+                            isDropHover={hoverDropPlaylistId === pl.id}
                             onSelect={() => setSelectedPlaylistId(pl.id)}
                           />
                         ))}
@@ -769,6 +1155,8 @@ export const App: React.FC = () => {
                   label={pl.name}
                   count={pl.track_ids.length}
                   active={selectedPlaylistId === pl.id}
+                  dropPlaylistId={pl.id}
+                  isDropHover={hoverDropPlaylistId === pl.id}
                   onSelect={() => setSelectedPlaylistId(pl.id)}
                 />
               ))}
@@ -776,10 +1164,10 @@ export const App: React.FC = () => {
           </nav>
 
           {/* Segment C: Connected USB Drives Dock */}
-          <div className="shrink-0 border-t border-border bg-card/45 px-2.5 py-3">
-            <div className="type-overline px-2.5 pb-1.5">USB drives</div>
+          <div className="shrink-0 border-t border-border bg-card/55 px-2.5 py-3">
+            <div className="type-overline px-2 pb-1.5">USB drives</div>
             {usbVolumes.length === 0 ? (
-              <p className="type-caption px-2.5 py-1.5 text-muted-foreground">
+              <p className="type-caption px-2 py-1.5 text-muted-foreground">
                 Plug in a USB drive to export
               </p>
             ) : (
@@ -789,7 +1177,7 @@ export const App: React.FC = () => {
                     key={vol.path}
                     type="button"
                     onClick={() => void openUsbSyncForVolume(vol)}
-                    className="type-caption group flex h-8 w-full items-center gap-2 rounded-lg px-2.5 font-medium text-foreground transition-colors hover:bg-sidebar-accent"
+                    className="type-caption group flex h-8 w-full items-center gap-2 rounded-lg px-2 font-medium text-foreground transition-colors hover:bg-sidebar-accent"
                   >
                     <HardDrive className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" />
                     <span className="size-1.5 shrink-0 rounded-full bg-success" aria-hidden />
@@ -811,7 +1199,11 @@ export const App: React.FC = () => {
           {/* ZONE 2 — PLAYER, WAVEFORM & PREP CONTROLS */}
           <section
             aria-label="Track player"
-            className="flex shrink-0 flex-col gap-3.5 border-b border-border bg-card px-5 pt-4 pb-3.5"
+            data-drop-deck="true"
+            className={cn(
+              "flex shrink-0 flex-col gap-3.5 border-b border-border bg-card px-5 pt-4 pb-3.5 transition-shadow",
+              hoverDropDeck && "ring-2 ring-inset ring-phosphor"
+            )}
           >
             {/* Row 1: Song Identity (Left) vs Segmented Labeled Readouts (Right) */}
             <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
@@ -822,7 +1214,7 @@ export const App: React.FC = () => {
                 <p className="type-caption truncate text-muted-foreground">
                   {activeTrack
                     ? [activeTrack.artist, activeTrack.label].filter(Boolean).join(" · ")
-                    : "Click any song in your library to preview and set jump points"}
+                    : "Click or drag any song here to play and set jump points"}
                 </p>
               </div>
 
@@ -865,15 +1257,20 @@ export const App: React.FC = () => {
               </div>
             </div>
 
-            {/* Row 2: Recessed OLED Waveform & Platter Display */}
+            {/* Row 2: Instant-Seek Waveform & Platter Display */}
             <div className="oled flex h-[172px]">
-              <WebGpuWaveform track={activeTrack} clock={deck.clock} activeLoop={activeLoop} />
-              <JogRing track={activeTrack} clock={deck.clock} />
+              <WebGpuWaveform
+                track={activeTrack}
+                clock={deck.clock}
+                activeLoop={activeLoop}
+                isDark={isDark}
+                onSeek={(ms) => deck.seek(ms)}
+              />
+              <JogRing track={activeTrack} clock={deck.clock} isDark={isDark} />
             </div>
 
-            {/* Row 3: Plain-English Segmented Controls (wraps cleanly on narrow split panes — zero clipping) */}
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              {/* Group 1: Playback & Speed */}
+            {/* Row 3: Plain-English Segmented Controls */}
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
               <div className="flex items-center gap-3">
                 <div className="keywell" role="group" aria-label="Playback">
                   <Tooltip>
@@ -899,11 +1296,7 @@ export const App: React.FC = () => {
 
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <Key
-                        disabled={!activeTrack}
-                        onClick={returnToStart}
-                        className="px-2.5"
-                      >
+                      <Key disabled={!activeTrack} onClick={returnToStart} className="px-2.5">
                         <RotateCcw className="size-3" />
                         <span>Start</span>
                       </Key>
@@ -942,9 +1335,8 @@ export const App: React.FC = () => {
                 </div>
               </div>
 
-              {/* Group 2: Saved Jump Points A–H */}
               <div className="flex items-center gap-2">
-                <span className="type-overline hidden xl:inline">Jump points</span>
+                <span className="type-overline hidden 2xl:inline">Jump points</span>
                 <div className="keywell" role="group" aria-label="Saved jump points">
                   {HOT_CUE_PADS.map((pad) => {
                     const letter = String.fromCharCode(64 + pad);
@@ -963,7 +1355,7 @@ export const App: React.FC = () => {
                               void handleHotCuePad(pad, true);
                             }}
                             className={cn(
-                              "w-7 lg:w-8",
+                              "w-[27px] xl:w-8",
                               cue ? "text-phosphor-ink" : "text-key-idle"
                             )}
                           >
@@ -985,7 +1377,6 @@ export const App: React.FC = () => {
                 </div>
               </div>
 
-              {/* Group 3: Loop, Bookmark & Beat Alignment */}
               <div className="keywell" role="group" aria-label="Loop and beat tools">
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -1091,7 +1482,7 @@ export const App: React.FC = () => {
 
           {/* ZONE 3 — SONG COLLECTION & PLAYLIST TABLE */}
           <main className="flex min-h-0 flex-1 flex-col bg-background">
-            {/* Clear Wayfinding View Title + Filter & Export Bar */}
+            {/* Wayfinding View Title + Live Auto-Analysis Status + Filter & Export Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3">
               <div className="flex min-w-0 flex-wrap items-center gap-3">
                 <div className="flex items-baseline gap-2 pe-1">
@@ -1147,6 +1538,13 @@ export const App: React.FC = () => {
                     </TooltipContent>
                   </Tooltip>
                 </div>
+
+                {analyzingStatus && (
+                  <span className="type-caption inline-flex items-center gap-1.5 font-medium text-phosphor-ink">
+                    <RefreshCw className="size-3.5 animate-spin" />
+                    <span>{analyzingStatus}</span>
+                  </span>
+                )}
               </div>
 
               <div className="flex shrink-0 items-center gap-2">
@@ -1173,20 +1571,20 @@ export const App: React.FC = () => {
             {/* Song Table */}
             <div className="min-h-0 flex-1 overflow-y-auto scroll-pt-9 overscroll-contain">
               {visibleTracks.length === 0 ? (
-                <div className="flex h-48 flex-col items-center justify-center gap-2 px-6 text-center">
-                  <p className="type-body font-medium text-foreground">
+                <div className="flex h-56 flex-col items-center justify-center gap-2.5 px-6 text-center">
+                  <p className="type-body font-semibold text-foreground">
                     {isFiltered
                       ? `No songs match “${searchQuery.trim() || "matching keys"}”`
                       : selectedPlaylist
                         ? `“${selectedPlaylist.name}” has no songs yet`
                         : "Your library is empty"}
                   </p>
-                  <p className="type-caption max-w-sm text-muted-foreground">
+                  <p className="type-caption max-w-md text-muted-foreground">
                     {isFiltered
-                      ? "Try clearing your search or turning off the key filter to see all songs."
+                      ? "Clear your search or turn off the key filter to see all songs."
                       : selectedPlaylist
-                        ? "Open any song’s menu in All songs to add it to this playlist."
-                        : "Add audio files from your Mac or import your Rekordbox playlists."}
+                        ? "Drag songs onto this playlist from All songs, or drop audio files here from Finder — key, BPM, and Rekordbox waveforms are analyzed automatically."
+                        : "Drop audio files anywhere in this window, browse your Mac, or sync Apple Music / iTunes."}
                   </p>
                   {isFiltered ? (
                     <Button
@@ -1201,23 +1599,41 @@ export const App: React.FC = () => {
                     >
                       Show all songs
                     </Button>
-                  ) : selectedPlaylist ? (
-                    <Button
-                      variant="outline"
-                      flat
-                      size="xs"
-                      className="mt-1"
-                      onClick={() => setSelectedPlaylistId(null)}
-                    >
-                      Browse all songs
-                    </Button>
-                  ) : null}
+                  ) : (
+                    <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+                      {selectedPlaylist && (
+                        <Button
+                          variant="outline"
+                          flat
+                          size="xs"
+                          onClick={() => setSelectedPlaylistId(null)}
+                        >
+                          Browse all songs
+                        </Button>
+                      )}
+                      <Button
+                        variant="outline"
+                        flat
+                        size="xs"
+                        onClick={() => void triggerBrowseFiles()}
+                      >
+                        Choose audio files…
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => void handleSyncAppleMusic()}
+                      >
+                        Sync Apple Music / iTunes
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <table className="w-full table-fixed border-collapse">
                   <thead className="sticky top-0 z-10 border-b border-border bg-background/95 backdrop-blur-xs">
                     <tr className="h-9">
-                      <th className="type-overline w-12 ps-5 pe-2 text-start">#</th>
+                      <th className="type-overline w-14 ps-4 pe-2 text-start">#</th>
                       <th className="type-overline px-2.5 text-start">Song</th>
                       <th className="type-overline hidden w-[26%] px-2.5 text-start md:table-cell">
                         Artist
@@ -1233,6 +1649,7 @@ export const App: React.FC = () => {
                   <tbody className="divide-y divide-border">
                     {visibleTracks.map((tr, idx) => {
                       const isLoaded = activeTrack?.id === tr.id;
+                      const isBeingDragged = draggedTrack?.id === tr.id;
                       const keyEntry = tr.key ? CAMELOT_MAP[tr.key.id] : undefined;
                       const isHarmonic =
                         !isLoaded && isHarmonicCamelotMatch(tr.key?.id, activeTrack?.key?.id);
@@ -1240,24 +1657,35 @@ export const App: React.FC = () => {
                       return (
                         <tr
                           key={tr.id}
-                          onClick={() => void selectTrackForDeck(tr.id)}
+                          onPointerDown={(e) => beginRowPointerDrag(e, tr)}
+                          onClick={() => {
+                            if (suppressNextRowClickRef.current) return;
+                            void selectTrackForDeck(tr.id);
+                          }}
                           className={cn(
-                            "group/row h-11 cursor-pointer transition-colors duration-100",
-                            isLoaded ? "bg-foreground/[0.05]" : "hover:bg-foreground/[0.025]"
+                            "group/row h-11 cursor-pointer transition-colors duration-100 select-none",
+                            isLoaded ? "bg-foreground/[0.05]" : "hover:bg-foreground/[0.025]",
+                            isBeingDragged && "opacity-45"
                           )}
                         >
-                          <td className="ps-5 pe-2 text-xs text-muted-foreground tabular-nums">
-                            {isLoaded ? (
-                              <span
-                                className="led block size-[6px]"
-                                aria-label="Loaded on player"
+                          <td className="ps-4 pe-2 text-xs text-muted-foreground tabular-nums">
+                            <div className="flex items-center gap-1.5">
+                              <GripVertical
+                                className="size-3.5 shrink-0 text-muted-foreground/30 opacity-0 transition-opacity group-hover/row:opacity-100"
+                                aria-hidden
                               />
-                            ) : (
-                              idx + 1
-                            )}
+                              {isLoaded ? (
+                                <span
+                                  className="led block size-[6px]"
+                                  aria-label="Loaded on player"
+                                />
+                              ) : (
+                                <span>{idx + 1}</span>
+                              )}
+                            </div>
                           </td>
 
-                          <td className="px-2.5" title={tr.title}>
+                          <td className="px-2.5" title={`${tr.title} — drag onto any playlist`}>
                             <div className="type-body truncate font-medium text-foreground">
                               {tr.title}
                             </div>
@@ -1282,8 +1710,8 @@ export const App: React.FC = () => {
                               <span
                                 title={
                                   isHarmonic
-                                    ? `${keyEntry.camelot} (${keyEntry.classic}) — blends smoothly in key`
-                                    : `${keyEntry.camelot} (${keyEntry.classic})`
+                                    ? `${keyEntry.camelot} (${keyEntry.classic}) — auto-detected key, blends smoothly`
+                                    : `${keyEntry.camelot} (${keyEntry.classic}) — auto-detected key`
                                 }
                                 className={cn(
                                   "inline-flex items-center gap-1.5",
@@ -1340,6 +1768,13 @@ export const App: React.FC = () => {
                                 >
                                   <Play className="size-3.5" />
                                   <span>Play song</span>
+                                </DropdownMenuItem>
+
+                                <DropdownMenuItem
+                                  onClick={() => void handleReanalyzeTrack(tr)}
+                                >
+                                  <Sparkles className="size-3.5" />
+                                  <span>Re-analyze key & BPM</span>
                                 </DropdownMenuItem>
 
                                 <DropdownMenuSeparator />
@@ -1422,18 +1857,17 @@ export const App: React.FC = () => {
           </main>
         </div>
 
-        {/* EXPORT TO USB DIALOG (Plain English, clean 2-section segmentation) */}
+        {/* EXPORT TO USB & REKORDBOX DIALOG */}
         <Dialog open={showUsbDialog} onOpenChange={setShowUsbDialog}>
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Export to USB</DialogTitle>
               <DialogDescription>
-                Copy your playlists, jump points, and waveforms so this USB drive is ready to plug
-                into any DJ player.
+                Writes Rekordbox-ready playlists, auto-detected keys, beatgrids, jump points, and
+                3-band waveforms for any CDJ, XDJ, or Opus-Quad player.
               </DialogDescription>
             </DialogHeader>
 
-            {/* Section 1: USB Drive Picker */}
             <div className="flex flex-col gap-2">
               <span className="type-overline">Choose USB drive</span>
               {usbVolumes.length === 0 ? (
@@ -1493,7 +1927,6 @@ export const App: React.FC = () => {
               )}
             </div>
 
-            {/* Section 2: Plain-English Compatibility Setting */}
             <div className="flex flex-col gap-2">
               <span className="type-overline">Player compatibility</span>
               <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card/60 px-3.5 py-3">
@@ -1540,18 +1973,28 @@ export const App: React.FC = () => {
               </div>
             )}
 
-            <DialogFooter className="mt-1 flex-row justify-between sm:justify-between">
-              <Button
-                variant="outline"
-                flat
-                size="sm"
-                className="h-8 px-3 text-[0.8125rem]"
-                loading={auditBusy}
-                disabled={!usbTarget || usbBusy}
-                onClick={handleRunUsbAudit}
-              >
-                Check USB
-              </Button>
+            <DialogFooter className="mt-1 flex-row flex-wrap items-center justify-between gap-2 sm:justify-between">
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="outline"
+                  flat
+                  size="sm"
+                  className="h-8 px-3 text-[0.8125rem]"
+                  loading={auditBusy}
+                  disabled={!usbTarget || usbBusy}
+                  onClick={handleRunUsbAudit}
+                >
+                  Check USB
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 px-2.5 text-[0.8125rem]"
+                  onClick={() => void handleExportRekordboxXml()}
+                >
+                  Save Rekordbox XML
+                </Button>
+              </div>
               <Button
                 flat
                 size="sm"
@@ -1566,36 +2009,30 @@ export const App: React.FC = () => {
           </DialogContent>
         </Dialog>
 
-        {/* ADD MUSIC DIALOG */}
+        {/* ADD MUSIC / APPLE MUSIC / REKORDBOX IMPORT DIALOG */}
         <Dialog open={showImportDialog} onOpenChange={setShowImportDialog}>
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Add music</DialogTitle>
               <DialogDescription>
-                Add audio files from your Mac or bring over your existing playlists from Rekordbox.
+                Every imported song is automatically analyzed for musical key, BPM, beatgrid, and
+                Rekordbox CDJ waveforms.
               </DialogDescription>
             </DialogHeader>
 
-            <div className="flex flex-col gap-2.5">
-              <span className="type-overline">Choose audio files</span>
-              <input
-                ref={audioFilePickerRef}
-                type="file"
-                multiple
-                accept="audio/*,.wav,.flac,.aiff,.aif,.mp3,.m4a"
-                className="sr-only"
-                onChange={(e) => void handlePickLocalAudioFiles(e)}
-              />
+            {/* 1. Drag & Drop or Native File Picker */}
+            <div className="flex flex-col gap-2">
+              <span className="type-overline">Audio files & folders</span>
               <button
                 type="button"
-                onClick={() => audioFilePickerRef.current?.click()}
+                onClick={() => void triggerBrowseFiles()}
                 className="flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border-strong bg-well px-4 py-4 text-center transition-colors hover:bg-foreground/[0.04]"
               >
                 <span className="type-body font-medium text-foreground">
                   Browse songs on your Mac…
                 </span>
                 <span className="type-caption text-muted-foreground">
-                  WAV, AIFF, FLAC, MP3, or M4A
+                  Or drag & drop WAV, AIFF, FLAC, MP3, or M4A anywhere into Ferrite
                 </span>
               </button>
 
@@ -1622,14 +2059,33 @@ export const App: React.FC = () => {
 
             <div className="h-px bg-border" />
 
+            {/* 2. Connect Apple Music / iTunes */}
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <div className="type-body font-medium">Apple Music / iTunes</div>
+                <p className="type-caption text-muted-foreground">
+                  Import your local songs and playlists and auto-detect their keys & BPM.
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                flat
+                size="sm"
+                loading={appleSyncBusy}
+                onClick={() => void handleSyncAppleMusic()}
+                className="shrink-0 px-3 text-[0.8125rem]"
+              >
+                Sync library
+              </Button>
+            </div>
+
+            <div className="h-px bg-border" />
+
+            {/* 3. Rekordbox or iTunes XML */}
             <form onSubmit={handleImportXml} className="flex flex-col gap-2">
               <label htmlFor="import-xml" className="type-overline">
-                Import playlists from Rekordbox
+                Rekordbox or iTunes XML
               </label>
-              <p className="type-caption text-muted-foreground">
-                In Rekordbox, choose File → Export Collection in xml format, then paste that file
-                below.
-              </p>
               <div className="flex gap-2">
                 <Input
                   id="import-xml"
@@ -1642,6 +2098,7 @@ export const App: React.FC = () => {
                   type="submit"
                   variant="outline"
                   flat
+                  disabled={!importXmlInput.trim()}
                   className="shrink-0 px-3.5 text-[0.8125rem]"
                 >
                   Import

@@ -756,22 +756,45 @@ impl FerriteLibrary {
             .and_then(|s| s.to_str())
             .unwrap_or("Untitled");
 
-        // Smart "Artist - Title" filename splitter if tags are absent
-        let (artist, title) = if let Some((a, t)) = stem.split_once(" - ") {
+        let (fallback_artist, fallback_title) = if let Some((a, t)) = stem.split_once(" - ") {
             (a.trim().to_string(), t.trim().to_string())
         } else {
             ("Unknown Artist".to_string(), stem.trim().to_string())
         };
 
+        let title = analysis
+            .tags
+            .title
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(fallback_title);
+        let artist = analysis
+            .tags
+            .artist
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(fallback_artist);
+        let album = analysis.tags.album.unwrap_or_default();
+        let label = analysis.tags.label.unwrap_or_default();
+        let genre = analysis
+            .tags
+            .genre
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Electronic".to_string());
+
+        let beat_grid = Self::build_constant_beat_grid(
+            analysis.bpm,
+            analysis.first_beat_ms,
+            analysis.duration_secs,
+        );
+
         let track = Track {
             id: 0,
             title,
             artist,
-            album: String::new(),
+            album,
             remixer: String::new(),
-            label: String::new(),
+            label,
             composer: String::new(),
-            genre: "Electronic".to_string(),
+            genre,
             comment: String::new(),
             mix_name: String::new(),
             source_path: path.display().to_string(),
@@ -802,18 +825,140 @@ impl FerriteLibrary {
                 is_active_loop: false,
                 time_ms: analysis.first_beat_ms,
                 loop_end_ms: None,
-                comment: "BEAT 1".into(),
+                comment: "Beat 1".into(),
                 color: TrackColor::Green,
                 loop_numerator: 0,
                 loop_denominator: 0,
             }],
-            beat_grid: Vec::new(),
+            beat_grid,
             waveform: Some(analysis.waveform),
             tags: Vec::new(),
         };
 
         let id = self.upsert_track(track)?;
         self.get_track(id, false)
+    }
+
+    /// Re-runs full DSP Key + BPM + Downbeat + 3-Band CDJ Waveform analysis on an existing track.
+    pub fn reanalyze_track(&mut self, track_id: u32) -> Result<Track> {
+        let mut tr = self.get_track(track_id, false)?;
+        let path = PathBuf::from(&tr.source_path);
+        if !path.exists() {
+            return Err(LibraryError::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("Audio file missing on disk: {}", tr.source_path),
+            )));
+        }
+        let analysis = analyze_audio_file(&path)?;
+        tr.bpm = analysis.bpm;
+        tr.first_beat_ms = analysis.first_beat_ms;
+        tr.key = Some(analysis.key);
+        tr.sample_rate = analysis.sample_rate;
+        tr.bit_depth = analysis.bit_depth;
+        tr.bitrate_kbps = analysis.bitrate_kbps;
+        tr.duration_secs = analysis.duration_secs;
+        tr.lufs = analysis.lufs;
+        tr.content_hash = analysis.content_hash;
+        tr.beat_grid = Self::build_constant_beat_grid(
+            analysis.bpm,
+            analysis.first_beat_ms,
+            analysis.duration_secs,
+        );
+        tr.waveform = Some(analysis.waveform);
+        if tr.cues.is_empty() {
+            tr.cues.push(CuePoint {
+                id: 0,
+                hot_cue: 1,
+                is_loop: false,
+                is_active_loop: false,
+                time_ms: analysis.first_beat_ms,
+                loop_end_ms: None,
+                comment: "Beat 1".into(),
+                color: TrackColor::Green,
+                loop_numerator: 0,
+                loop_denominator: 0,
+            });
+        }
+        let id = self.upsert_track(tr)?;
+        self.get_track(id, true)
+    }
+
+    fn build_constant_beat_grid(
+        bpm: f64,
+        first_beat_ms: u32,
+        duration_secs: u32,
+    ) -> Vec<BeatGridEntry> {
+        let safe_bpm = bpm.clamp(45.0, 240.0);
+        let beat_ms = 60_000.0 / safe_bpm;
+        let max_ms = f64::from(duration_secs.max(1)) * 1000.0;
+        let bpm_x100 = (safe_bpm * 100.0).round() as u16;
+        let mut grid = Vec::new();
+        let mut b = 0u32;
+        loop {
+            let t = f64::from(first_beat_ms) + (b as f64) * beat_ms;
+            if t > max_ms || grid.len() >= 4096 {
+                break;
+            }
+            grid.push(BeatGridEntry {
+                beat_number: ((b % 4) + 1) as u16,
+                bpm_x100,
+                time_ms: t.round() as u32,
+            });
+            b += 1;
+        }
+        grid
+    }
+
+    /// Ensures any track imported from XML / iTunes whose local audio file exists on disk
+    /// is automatically DSP-analyzed for Key, BPM, BeatGrid, and 3-Band Rekordbox Waveforms.
+    fn enrich_imported_track_with_dsp(mut tr: Track) -> Track {
+        let p = Path::new(&tr.source_path);
+        if p.is_file() {
+            if let Ok(analysis) = analyze_audio_file(p) {
+                if tr.key.is_none() {
+                    tr.key = Some(analysis.key);
+                }
+                if tr.bpm <= 20.0 || (tr.bpm - 128.0).abs() < 0.001 {
+                    tr.bpm = analysis.bpm;
+                    if tr.first_beat_ms == 0 {
+                        tr.first_beat_ms = analysis.first_beat_ms;
+                    }
+                }
+                tr.sample_rate = analysis.sample_rate;
+                tr.bit_depth = analysis.bit_depth;
+                tr.bitrate_kbps = analysis.bitrate_kbps;
+                if tr.duration_secs == 0 {
+                    tr.duration_secs = analysis.duration_secs;
+                }
+                tr.file_size = analysis.file_size;
+                tr.format = analysis.format;
+                tr.lufs = analysis.lufs;
+                tr.content_hash = analysis.content_hash;
+                tr.waveform = Some(analysis.waveform);
+                if tr.beat_grid.is_empty() {
+                    tr.beat_grid = Self::build_constant_beat_grid(
+                        tr.bpm,
+                        tr.first_beat_ms,
+                        tr.duration_secs,
+                    );
+                }
+                if tr.cues.is_empty() {
+                    tr.cues.push(CuePoint {
+                        id: 0,
+                        hot_cue: 1,
+                        is_loop: false,
+                        is_active_loop: false,
+                        time_ms: tr.first_beat_ms,
+                        loop_end_ms: None,
+                        comment: "Beat 1".into(),
+                        color: TrackColor::Green,
+                        loop_numerator: 0,
+                        loop_denominator: 0,
+                    });
+                }
+            }
+        }
+        tr
     }
 
     // ========================================================================
@@ -900,7 +1045,9 @@ impl FerriteLibrary {
                             let attrs = attr_map(e);
                             if let Some(rb_id) = attrs.get("TrackID").cloned() {
                                 if attrs.contains_key("Location") || attrs.contains_key("Name") {
-                                    let tr = Self::track_from_rb_xml_attrs(&attrs);
+                                    let tr = Self::enrich_imported_track_with_dsp(
+                                        Self::track_from_rb_xml_attrs(&attrs),
+                                    );
                                     let local_id = self.upsert_track(tr)?;
                                     rb_id_to_local.insert(rb_id, local_id);
                                     imported_tracks += 1;
@@ -944,6 +1091,7 @@ impl FerriteLibrary {
                     match tag.as_str() {
                         "TRACK" => {
                             if let Some((rb_id, tr)) = current_track.take() {
+                                let tr = Self::enrich_imported_track_with_dsp(tr);
                                 let local_id = self.upsert_track(tr)?;
                                 rb_id_to_local.insert(rb_id, local_id);
                                 imported_tracks += 1;
@@ -964,6 +1112,494 @@ impl FerriteLibrary {
         }
 
         Ok((imported_tracks, imported_playlists))
+    }
+
+    /// Exports the entire Ferrite library (with auto-detected Keys, BeatGrids, Hot Cues,
+    /// Loops, and Playlists) as a Rekordbox-compatible `collection.xml` (`DJ_PLAYLISTS`).
+    pub fn export_rekordbox_xml(&self, xml_path: &Path) -> Result<(usize, usize)> {
+        let tracks = self.query_tracks(&TrackQuery::default(), false)?;
+        let playlists = self.list_playlists()?;
+
+        let esc = |s: &str| -> String {
+            s.replace('&', "&amp;")
+                .replace('"', "&quot;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+        };
+
+        let mut out = String::with_capacity(tracks.len() * 512 + 2048);
+        out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+        out.push_str("<DJ_PLAYLISTS Version=\"1.0.0\">\n");
+        out.push_str("  <PRODUCT Name=\"Ferrite\" Version=\"0.2.0\" Company=\"Ferrite Open Source\"/>\n");
+        out.push_str(&format!("  <COLLECTION Entries=\"{}\">\n", tracks.len()));
+
+        for tr in &tracks {
+            let loc_encoded = tr
+                .source_path
+                .split('/')
+                .map(|seg| urlencoding::encode(seg).into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            let location = format!("file://localhost{loc_encoded}");
+            let tonality = tr.key.map_or("", |k| k.camelot());
+            let rb_rating = u16::from(tr.rating.min(5)) * 51;
+            let kind = match tr.format {
+                CdjaudioFormat::Wav => "WAV File",
+                CdjaudioFormat::Aiff => "AIFF File",
+                CdjaudioFormat::Flac => "FLAC File",
+                CdjaudioFormat::M4a => "M4A File",
+                _ => "MP3 File",
+            };
+
+            out.push_str(&format!(
+                "    <TRACK TrackID=\"{}\" Name=\"{}\" Artist=\"{}\" Album=\"{}\" Genre=\"{}\" Label=\"{}\" Kind=\"{}\" Size=\"{}\" TotalTime=\"{}\" AverageBpm=\"{:.2}\" Tonality=\"{}\" SampleRate=\"{}\" BitRate=\"{}\" Rating=\"{}\" DateAdded=\"{}\" Location=\"{}\">\n",
+                tr.id,
+                esc(&tr.title),
+                esc(&tr.artist),
+                esc(&tr.album),
+                esc(&tr.genre),
+                esc(&tr.label),
+                kind,
+                tr.file_size,
+                tr.duration_secs,
+                tr.bpm,
+                tonality,
+                tr.sample_rate,
+                tr.bitrate_kbps,
+                rb_rating,
+                esc(&tr.date_added),
+                esc(&location),
+            ));
+
+            let inizio_sec = f64::from(tr.first_beat_ms) / 1000.0;
+            out.push_str(&format!(
+                "      <TEMPO Inizio=\"{:.3}\" Bpm=\"{:.2}\" Metro=\"4/4\" Battito=\"1\"/>\n",
+                inizio_sec, tr.bpm
+            ));
+
+            for cue in &tr.cues {
+                let start_sec = f64::from(cue.time_ms) / 1000.0;
+                let num: i32 = if cue.hot_cue >= 1 && cue.hot_cue <= 8 {
+                    i32::from(cue.hot_cue) - 1
+                } else {
+                    -1
+                };
+                let mark_type = if cue.is_loop { 4 } else { 0 };
+                if let Some(end_ms) = cue.loop_end_ms.filter(|&e| cue.is_loop && e > cue.time_ms) {
+                    out.push_str(&format!(
+                        "      <POSITION_MARK Name=\"{}\" Type=\"{}\" Start=\"{:.3}\" End=\"{:.3}\" Num=\"{}\"/>\n",
+                        esc(&cue.comment),
+                        mark_type,
+                        start_sec,
+                        f64::from(end_ms) / 1000.0,
+                        num
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        "      <POSITION_MARK Name=\"{}\" Type=\"{}\" Start=\"{:.3}\" Num=\"{}\"/>\n",
+                        esc(&cue.comment),
+                        mark_type,
+                        start_sec,
+                        num
+                    ));
+                }
+            }
+            out.push_str("    </TRACK>\n");
+        }
+        out.push_str("  </COLLECTION>\n");
+
+        // Playlists tree
+        let root_nodes: Vec<&PlaylistNode> = playlists.iter().filter(|p| p.parent_id == 0).collect();
+        out.push_str("  <PLAYLISTS>\n");
+        out.push_str(&format!(
+            "    <NODE Type=\"0\" Name=\"ROOT\" Count=\"{}\">\n",
+            root_nodes.len()
+        ));
+
+        fn write_pl_node(
+            out: &mut String,
+            node: &PlaylistNode,
+            all: &[PlaylistNode],
+            indent: usize,
+            esc: &dyn Fn(&str) -> String,
+        ) {
+            let pad = " ".repeat(indent);
+            if node.is_folder {
+                let kids: Vec<&PlaylistNode> =
+                    all.iter().filter(|p| p.parent_id == node.id).collect();
+                out.push_str(&format!(
+                    "{pad}<NODE Name=\"{}\" Type=\"0\" Count=\"{}\">\n",
+                    esc(&node.name),
+                    kids.len()
+                ));
+                for k in kids {
+                    write_pl_node(out, k, all, indent + 2, esc);
+                }
+                out.push_str(&format!("{pad}</NODE>\n"));
+            } else {
+                out.push_str(&format!(
+                    "{pad}<NODE Name=\"{}\" Type=\"1\" KeyType=\"0\" Entries=\"{}\">\n",
+                    esc(&node.name),
+                    node.track_ids.len()
+                ));
+                for tid in &node.track_ids {
+                    out.push_str(&format!("{pad}  <TRACK Key=\"{tid}\"/>\n"));
+                }
+                out.push_str(&format!("{pad}</NODE>\n"));
+            }
+        }
+
+        for n in root_nodes {
+            write_pl_node(&mut out, n, &playlists, 6, &esc);
+        }
+
+        out.push_str("    </NODE>\n");
+        out.push_str("  </PLAYLISTS>\n");
+        out.push_str("</DJ_PLAYLISTS>\n");
+
+        if let Some(parent) = xml_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(xml_path, out)?;
+        let user_pl_count = playlists.iter().filter(|p| !p.is_folder).count();
+        Ok((tracks.len(), user_pl_count))
+    }
+
+    /// Parses an Apple Music / iTunes `Library.xml` (`iTunes Music Library.xml` `<plist>`)
+    /// and automatically DSP-analyzes local audio tracks for Key, BPM, BeatGrid, and Waveforms.
+    pub fn import_itunes_xml(&mut self, xml_path: &Path) -> Result<(usize, usize)> {
+        let xml = fs::read_to_string(xml_path)?;
+        let mut reader = Reader::from_str(&xml);
+        reader.config_mut().trim_text(true);
+
+        let mut dict_depth = 0i32;
+        let mut array_depth = 0i32;
+        let mut in_tracks_dict = false;
+        let mut in_playlists_array = false;
+
+        let mut cur_tag = String::new();
+        let mut last_key_at_depth: HashMap<i32, String> = HashMap::new();
+        let mut track_fields: HashMap<String, String> = HashMap::new();
+        let mut playlist_name = String::new();
+        let mut playlist_is_system = false;
+        let mut playlist_track_ids: Vec<String> = Vec::new();
+        let mut in_playlist_items = false;
+
+        let mut itunes_id_to_local: HashMap<String, u32> = HashMap::new();
+        let mut imported_tracks = 0usize;
+        let mut imported_playlists = 0usize;
+
+        let apple_folder_id = self.find_or_create_folder("Apple Music")?;
+
+        loop {
+            match reader.read_event() {
+                Ok(Event::Start(ref e)) => {
+                    let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                    cur_tag.clone_from(&tag);
+                    if tag == "dict" {
+                        dict_depth += 1;
+                        if dict_depth == 2 {
+                            if let Some(k) = last_key_at_depth.get(&1) {
+                                in_tracks_dict = k == "Tracks";
+                            }
+                        } else if in_tracks_dict && dict_depth == 3 {
+                            track_fields.clear();
+                        } else if in_playlists_array && dict_depth == 2 {
+                            playlist_name.clear();
+                            playlist_is_system = false;
+                            playlist_track_ids.clear();
+                        }
+                    } else if tag == "array" {
+                        array_depth += 1;
+                        if dict_depth == 1 && array_depth == 1 {
+                            if let Some(k) = last_key_at_depth.get(&1) {
+                                in_playlists_array = k == "Playlists";
+                            }
+                        } else if in_playlists_array && dict_depth == 2 {
+                            if let Some(k) = last_key_at_depth.get(&2) {
+                                if k == "Playlist Items" {
+                                    in_playlist_items = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(Event::Empty(ref e)) => {
+                    let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                    if in_playlists_array && dict_depth == 2 && (tag == "true" || tag == "false") {
+                        if let Some(k) = last_key_at_depth.get(&2) {
+                            if (k == "Master"
+                                || k == "Distinguished Kind"
+                                || k == "Music"
+                                || k == "Movies"
+                                || k == "TV Shows"
+                                || k == "Podcasts"
+                                || k == "Audiobooks"
+                                || k == "Folder")
+                                && tag == "true"
+                            {
+                                playlist_is_system = true;
+                            }
+                        }
+                    }
+                }
+                Ok(Event::Text(ref t)) => {
+                    let txt = t.unescape().map(|s| s.into_owned()).unwrap_or_default();
+                    if cur_tag == "key" {
+                        last_key_at_depth.insert(dict_depth, txt);
+                    } else if !cur_tag.is_empty() {
+                        if in_tracks_dict && dict_depth == 3 {
+                            if let Some(k) = last_key_at_depth.get(&3) {
+                                track_fields.insert(k.clone(), txt);
+                            }
+                        } else if in_playlists_array && dict_depth == 2 && !in_playlist_items {
+                            if let Some(k) = last_key_at_depth.get(&2) {
+                                if k == "Name" {
+                                    playlist_name = txt;
+                                } else if k == "Distinguished Kind" {
+                                    playlist_is_system = true;
+                                }
+                            }
+                        } else if in_playlists_array && in_playlist_items && dict_depth == 3 {
+                            if let Some(k) = last_key_at_depth.get(&3) {
+                                if k == "Track ID" {
+                                    playlist_track_ids.push(txt);
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(Event::End(ref e)) => {
+                    let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                    cur_tag.clear();
+                    if tag == "dict" {
+                        if in_tracks_dict && dict_depth == 3 {
+                            if let (Some(tid), Some(loc)) = (
+                                track_fields.get("Track ID").cloned(),
+                                track_fields.get("Location").cloned(),
+                            ) {
+                                let clean = loc
+                                    .trim_start_matches("file://localhost")
+                                    .trim_start_matches("file://");
+                                let decoded = urlencoding::decode(clean)
+                                    .map(|s| s.into_owned())
+                                    .unwrap_or_else(|_| clean.to_string());
+                                let p = Path::new(&decoded);
+                                if Self::is_supported_audio_ext(p) {
+                                    let mut tr = if p.is_file() {
+                                        match self.import_audio_file(p) {
+                                            Ok(t) => t,
+                                            Err(_) => {
+                                                dict_depth -= 1;
+                                                continue;
+                                            }
+                                        }
+                                    } else {
+                                        Self::track_from_rb_xml_attrs(&HashMap::from([
+                                            ("TrackID".into(), tid.clone()),
+                                            (
+                                                "Name".into(),
+                                                track_fields
+                                                    .get("Name")
+                                                    .cloned()
+                                                    .unwrap_or_else(|| "Untitled".into()),
+                                            ),
+                                            (
+                                                "Artist".into(),
+                                                track_fields
+                                                    .get("Artist")
+                                                    .cloned()
+                                                    .unwrap_or_default(),
+                                            ),
+                                            (
+                                                "Album".into(),
+                                                track_fields
+                                                    .get("Album")
+                                                    .cloned()
+                                                    .unwrap_or_default(),
+                                            ),
+                                            (
+                                                "Genre".into(),
+                                                track_fields
+                                                    .get("Genre")
+                                                    .cloned()
+                                                    .unwrap_or_default(),
+                                            ),
+                                            ("Location".into(), loc),
+                                        ]))
+                                    };
+                                    if let Some(name) =
+                                        track_fields.get("Name").filter(|s| !s.is_empty())
+                                    {
+                                        tr.title.clone_from(name);
+                                    }
+                                    if let Some(artist) =
+                                        track_fields.get("Artist").filter(|s| !s.is_empty())
+                                    {
+                                        tr.artist.clone_from(artist);
+                                    }
+                                    if let Some(album) =
+                                        track_fields.get("Album").filter(|s| !s.is_empty())
+                                    {
+                                        tr.album.clone_from(album);
+                                    }
+                                    if let Some(genre) =
+                                        track_fields.get("Genre").filter(|s| !s.is_empty())
+                                    {
+                                        tr.genre.clone_from(genre);
+                                    }
+                                    let full = self.get_track(tr.id.max(1), true).unwrap_or(tr);
+                                    let local_id = self.upsert_track(full)?;
+                                    itunes_id_to_local.insert(tid, local_id);
+                                    imported_tracks += 1;
+                                }
+                            }
+                        } else if in_playlists_array && dict_depth == 2 {
+                            if !playlist_is_system
+                                && !playlist_name.is_empty()
+                                && playlist_name != "Library"
+                                && playlist_name != "Music"
+                                && playlist_name != "Downloaded"
+                                && !playlist_track_ids.is_empty()
+                            {
+                                let pid = self.create_playlist(
+                                    &playlist_name,
+                                    apple_folder_id,
+                                    false,
+                                )?;
+                                let mut added_any = false;
+                                for it_id in &playlist_track_ids {
+                                    if let Some(&local_tid) = itunes_id_to_local.get(it_id) {
+                                        self.add_track_to_playlist(pid, local_tid)?;
+                                        added_any = true;
+                                    }
+                                }
+                                if added_any {
+                                    imported_playlists += 1;
+                                } else {
+                                    let _ = self.delete_playlist(pid);
+                                }
+                            }
+                        } else if dict_depth == 2 && in_tracks_dict {
+                            in_tracks_dict = false;
+                        }
+                        dict_depth -= 1;
+                    } else if tag == "array" {
+                        if in_playlist_items {
+                            in_playlist_items = false;
+                        } else if in_playlists_array && array_depth == 1 {
+                            in_playlists_array = false;
+                        }
+                        array_depth -= 1;
+                    }
+                }
+                Ok(Event::Eof) => break,
+                Err(e) => return Err(LibraryError::Xml(e.to_string())),
+                _ => {}
+            }
+        }
+
+        Ok((imported_tracks, imported_playlists))
+    }
+
+    pub fn find_or_create_folder(&self, name: &str) -> Result<u32> {
+        let existing = self.list_playlists()?;
+        if let Some(found) = existing
+            .iter()
+            .find(|p| p.is_folder && p.name.eq_ignore_ascii_case(name))
+        {
+            return Ok(found.id);
+        }
+        self.create_playlist(name, 0, true)
+    }
+
+    pub fn find_or_create_playlist_in_folder(&self, name: &str, parent_id: u32) -> Result<u32> {
+        let existing = self.list_playlists()?;
+        if let Some(found) = existing
+            .iter()
+            .find(|p| !p.is_folder && p.parent_id == parent_id && p.name == name)
+        {
+            return Ok(found.id);
+        }
+        self.create_playlist(name, parent_id, false)
+    }
+
+    pub fn is_supported_audio_ext(path: &Path) -> bool {
+        matches!(
+            path.extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .as_str(),
+            "wav" | "aif" | "aiff" | "flac" | "mp3" | "m4a" | "aac"
+        )
+    }
+
+    /// Recursively imports dropped files, folders of songs, Rekordbox XML, or iTunes XML,
+    /// automatically running Key + BPM + 3-Band Rekordbox Waveform analysis on every track.
+    pub fn import_paths_batch(
+        &mut self,
+        paths: &[PathBuf],
+        target_playlist_id: Option<u32>,
+    ) -> Result<(usize, usize)> {
+        let mut audio_files = Vec::new();
+        let mut xml_files = Vec::new();
+
+        fn collect_paths(p: &Path, audio: &mut Vec<PathBuf>, xml: &mut Vec<PathBuf>, depth: usize) {
+            if depth > 6 {
+                return;
+            }
+            if p.is_dir() {
+                if let Ok(entries) = fs::read_dir(p) {
+                    let mut sorted: Vec<PathBuf> =
+                        entries.flatten().map(|e| e.path()).collect();
+                    sorted.sort();
+                    for child in sorted {
+                        collect_paths(&child, audio, xml, depth + 1);
+                    }
+                }
+            } else if p.is_file() {
+                let ext = p
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                if ext == "xml" {
+                    xml.push(p.to_path_buf());
+                } else if FerriteLibrary::is_supported_audio_ext(p) {
+                    audio.push(p.to_path_buf());
+                }
+            }
+        }
+
+        for p in paths {
+            collect_paths(p, &mut audio_files, &mut xml_files, 0);
+        }
+
+        let mut total_tracks = 0usize;
+        let mut total_playlists = 0usize;
+
+        for xf in &xml_files {
+            let head = fs::read_to_string(xf).unwrap_or_default();
+            let (tc, pc) = if head.contains("<plist") {
+                self.import_itunes_xml(xf)?
+            } else {
+                self.import_rekordbox_xml(xf)?
+            };
+            total_tracks += tc;
+            total_playlists += pc;
+        }
+
+        for af in &audio_files {
+            if let Ok(tr) = self.import_audio_file(af) {
+                total_tracks += 1;
+                if let Some(pid) = target_playlist_id {
+                    let _ = self.add_track_to_playlist(pid, tr.id);
+                }
+            }
+        }
+
+        Ok((total_tracks, total_playlists))
     }
 
     fn track_from_rb_xml_attrs(attrs: &HashMap<String, String>) -> Track {

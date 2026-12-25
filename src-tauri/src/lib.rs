@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -238,8 +239,296 @@ fn import_rekordbox_xml_cmd(
     xml_path: String,
 ) -> Result<(usize, usize), String> {
     let mut lib = state.library.lock().map_err(map_err)?;
-    lib.import_rekordbox_xml(Path::new(xml_path.trim()))
+    let p = Path::new(xml_path.trim());
+    let head = fs::read_to_string(p).map_err(map_err)?;
+    if head.contains("<plist") {
+        lib.import_itunes_xml(p).map_err(map_err)
+    } else {
+        lib.import_rekordbox_xml(p).map_err(map_err)
+    }
+}
+
+#[tauri::command]
+fn import_paths_batch_cmd(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+    target_playlist_id: Option<u32>,
+) -> Result<(usize, usize), String> {
+    let clean: Vec<PathBuf> = paths
+        .into_iter()
+        .map(|s| PathBuf::from(s.trim()))
+        .filter(|p| !p.as_os_str().is_empty())
+        .collect();
+    let mut lib = state.library.lock().map_err(map_err)?;
+    lib.import_paths_batch(&clean, target_playlist_id)
         .map_err(map_err)
+}
+
+#[tauri::command]
+fn reanalyze_track_cmd(state: State<'_, AppState>, track_id: u32) -> Result<Track, String> {
+    let mut lib = state.library.lock().map_err(map_err)?;
+    lib.reanalyze_track(track_id).map_err(map_err)
+}
+
+#[tauri::command]
+fn export_rekordbox_xml_cmd(
+    state: State<'_, AppState>,
+    target_path: Option<String>,
+) -> Result<String, String> {
+    let out_path = if let Some(custom) = target_path.filter(|s| !s.trim().is_empty()) {
+        PathBuf::from(custom.trim())
+    } else {
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+        PathBuf::from(home).join("Desktop").join("ferrite-rekordbox.xml")
+    };
+    let lib = state.library.lock().map_err(map_err)?;
+    lib.export_rekordbox_xml(&out_path).map_err(map_err)?;
+    Ok(out_path.display().to_string())
+}
+
+#[tauri::command]
+fn pick_and_import_audio_cmd(
+    state: State<'_, AppState>,
+    target_playlist_id: Option<u32>,
+) -> Result<(usize, usize), String> {
+    let output = std::process::Command::new("osascript")
+        .args([
+            "-e",
+            "set picked to choose file with prompt \"Choose songs or folders to import into Ferrite:\" of type {\"public.audio\", \"public.xml\"} with multiple selections allowed",
+            "-e",
+            "set out to \"\"",
+            "-e",
+            "repeat with f in picked",
+            "-e",
+            "set out to out & POSIX path of f & linefeed",
+            "-e",
+            "end repeat",
+            "-e",
+            "return out",
+        ])
+        .output()
+        .map_err(map_err)?;
+
+    if !output.status.success() {
+        // User clicked Cancel in Finder — return (0, 0) cleanly without error
+        return Ok((0, 0));
+    }
+
+    let text = String::from_utf8_lossy(&output.stdout);
+    let paths: Vec<PathBuf> = text
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    if paths.is_empty() {
+        return Ok((0, 0));
+    }
+    let mut lib = state.library.lock().map_err(map_err)?;
+    lib.import_paths_batch(&paths, target_playlist_id)
+        .map_err(map_err)
+}
+
+#[derive(Deserialize)]
+struct JxaAppleMusicPayload {
+    tracks: Vec<JxaTrack>,
+    playlists: Vec<JxaPlaylist>,
+}
+
+#[derive(Deserialize)]
+struct JxaTrack {
+    id: String,
+    name: String,
+    artist: String,
+    album: String,
+    genre: String,
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct JxaPlaylist {
+    name: String,
+    track_ids: Vec<String>,
+}
+
+#[tauri::command]
+fn sync_apple_music_cmd(state: State<'_, AppState>) -> Result<(usize, usize), String> {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    let home_path = PathBuf::from(&home);
+
+    // 1. Check standard iTunes / Apple Music XML library files first
+    let candidate_xmls = [
+        home_path.join("Music/Music/Library.xml"),
+        home_path.join("Music/iTunes/iTunes Music Library.xml"),
+        home_path.join("Music/iTunes/iTunes Library.xml"),
+    ];
+    for xml_candidate in &candidate_xmls {
+        if xml_candidate.is_file() {
+            let mut lib = state.library.lock().map_err(map_err)?;
+            let (tc, pc) = lib.import_itunes_xml(xml_candidate).map_err(map_err)?;
+            if tc > 0 {
+                return Ok((tc, pc));
+            }
+        }
+    }
+
+    // 2. Query live macOS Music.app directly via JXA (works without manual XML export!)
+    let jxa = r#"
+      try {
+        const Music = Application('Music');
+        const tracksOut = [];
+        const idSet = new Set();
+        const fts = Music.fileTracks();
+        for (let i = 0; i < fts.length && tracksOut.length < 500; i++) {
+          try {
+            const loc = fts[i].location();
+            if (!loc) continue;
+            const p = loc.toString();
+            const pid = String(fts[i].persistentID());
+            idSet.add(pid);
+            tracksOut.push({
+              id: pid,
+              name: String(fts[i].name() || ''),
+              artist: String(fts[i].artist() || ''),
+              album: String(fts[i].album() || ''),
+              genre: String(fts[i].genre() || ''),
+              path: p
+            });
+          } catch (e) {}
+        }
+        const plsOut = [];
+        const ups = Music.userPlaylists();
+        for (let j = 0; j < ups.length; j++) {
+          try {
+            const pname = String(ups[j].name() || '');
+            if (!pname || pname === 'Music' || pname === 'Library' || pname === 'Downloaded') continue;
+            const ptracks = ups[j].tracks();
+            const tids = [];
+            for (let k = 0; k < ptracks.length; k++) {
+              try {
+                const tid = String(ptracks[k].persistentID());
+                if (idSet.has(tid)) tids.push(tid);
+              } catch (e) {}
+            }
+            if (tids.length > 0) plsOut.push({ name: pname, track_ids: tids });
+          } catch (e) {}
+        }
+        JSON.stringify({ tracks: tracksOut, playlists: plsOut });
+      } catch (err) {
+        JSON.stringify({ tracks: [], playlists: [] });
+      }
+    "#;
+
+    if let Ok(output) = std::process::Command::new("osascript")
+        .args(["-l", "JavaScript", "-e", jxa])
+        .output()
+    {
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            if let Ok(parsed) = serde_json::from_str::<JxaAppleMusicPayload>(stdout.trim()) {
+                if !parsed.tracks.is_empty() {
+                    let mut lib = state.library.lock().map_err(map_err)?;
+                    let folder_id = lib.find_or_create_folder("Apple Music").map_err(map_err)?;
+                    let mut pid_map: HashMap<String, u32> = HashMap::new();
+                    let mut tc = 0usize;
+                    let mut pc = 0usize;
+
+                    for jt in parsed.tracks {
+                        let p = PathBuf::from(&jt.path);
+                        if p.is_file() && FerriteLibrary::is_supported_audio_ext(&p) {
+                            if let Ok(mut imported) = lib.import_audio_file(&p) {
+                                if !jt.name.is_empty() {
+                                    imported.title = jt.name;
+                                }
+                                if !jt.artist.is_empty() {
+                                    imported.artist = jt.artist;
+                                }
+                                if !jt.album.is_empty() {
+                                    imported.album = jt.album;
+                                }
+                                if !jt.genre.is_empty() {
+                                    imported.genre = jt.genre;
+                                }
+                                if let Ok(full) = lib.get_track(imported.id, true) {
+                                    let mut merged = full;
+                                    merged.title = imported.title;
+                                    merged.artist = imported.artist;
+                                    merged.album = imported.album;
+                                    merged.genre = imported.genre;
+                                    if let Ok(id) = lib.upsert_track(merged) {
+                                        pid_map.insert(jt.id, id);
+                                        tc += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    for jpl in parsed.playlists {
+                        if let Ok(pl_id) =
+                            lib.find_or_create_playlist_in_folder(&jpl.name, folder_id)
+                        {
+                            let mut any = false;
+                            for tid in jpl.track_ids {
+                                if let Some(&local_id) = pid_map.get(&tid) {
+                                    let _ = lib.add_track_to_playlist(pl_id, local_id);
+                                    any = true;
+                                }
+                            }
+                            if any {
+                                pc += 1;
+                            }
+                        }
+                    }
+
+                    if tc > 0 {
+                        return Ok((tc, pc));
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Scan default Apple Music Media folder on macOS if present
+    let media_dirs = [
+        home_path.join("Music/Music/Media.localized/Music"),
+        home_path.join("Music/Music/Media/Music"),
+        home_path.join("Music/iTunes/iTunes Media/Music"),
+    ];
+    for md in &media_dirs {
+        if md.is_dir() {
+            let mut lib = state.library.lock().map_err(map_err)?;
+            let folder_id = lib.find_or_create_folder("Apple Music").map_err(map_err)?;
+            let all_pl = lib
+                .find_or_create_playlist_in_folder("Apple Music Songs", folder_id)
+                .map_err(map_err)?;
+            let (tc, _) = lib
+                .import_paths_batch(&[md.clone()], Some(all_pl))
+                .map_err(map_err)?;
+            if tc > 0 {
+                return Ok((tc, 1));
+            }
+        }
+    }
+
+    // 4. Fallback: prompt user in Finder to pick their Apple Music / iTunes Library.xml or Music folder
+    let pick_xml = std::process::Command::new("osascript")
+        .args([
+            "-e",
+            "POSIX path of (choose file with prompt \"Select your Apple Music or iTunes Library.xml (in Apple Music: File → Library → Export Library…):\" of type {\"public.xml\"})",
+        ])
+        .output()
+        .map_err(map_err)?;
+
+    if !pick_xml.status.success() {
+        return Ok((0, 0));
+    }
+    let chosen = String::from_utf8_lossy(&pick_xml.stdout).trim().to_string();
+    if chosen.is_empty() {
+        return Ok((0, 0));
+    }
+    let mut lib = state.library.lock().map_err(map_err)?;
+    lib.import_itunes_xml(Path::new(&chosen)).map_err(map_err)
 }
 
 #[tauri::command]
@@ -295,6 +584,11 @@ pub fn run() {
             remove_track_from_crate_cmd,
             import_audio_path_cmd,
             import_rekordbox_xml_cmd,
+            import_paths_batch_cmd,
+            pick_and_import_audio_cmd,
+            reanalyze_track_cmd,
+            sync_apple_music_cmd,
+            export_rekordbox_xml_cmd,
             list_usb_targets_cmd,
             export_cdj_usb_cmd,
             audit_cdj_usb_cmd,

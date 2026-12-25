@@ -17,7 +17,7 @@ use symphonia::core::codecs::DecoderOptions;
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
+use symphonia::core::meta::{MetadataOptions, StandardTagKey};
 use symphonia::core::probe::Hint;
 use thiserror::Error;
 
@@ -33,6 +33,15 @@ pub enum DspError {
 
 pub type Result<T> = std::result::Result<T, DspError>;
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EmbeddedAudioTags {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub genre: Option<String>,
+    pub label: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AudioAnalysisResult {
     pub format: CdjaudioFormat,
@@ -47,6 +56,7 @@ pub struct AudioAnalysisResult {
     pub key: MusicalKey,
     pub lufs: f32,
     pub waveform: WaveformAnalysis,
+    pub tags: EmbeddedAudioTags,
 }
 
 pub struct DecodedMonoPcm {
@@ -55,6 +65,7 @@ pub struct DecodedMonoPcm {
     pub channels: usize,
     pub sample_rate: u32,
     pub bit_depth: u16,
+    pub tags: EmbeddedAudioTags,
 }
 
 /// Decodes any supported audio file (WAV, AIFF, FLAC, MP3, M4A/AAC) into mono + stereo f32 PCM.
@@ -67,7 +78,7 @@ pub fn decode_audio_file(path: &Path) -> Result<DecodedMonoPcm> {
         hint.with_extension(ext);
     }
 
-    let probed = symphonia::default::get_probe()
+    let mut probed = symphonia::default::get_probe()
         .format(
             &hint,
             mss,
@@ -75,6 +86,53 @@ pub fn decode_audio_file(path: &Path) -> Result<DecodedMonoPcm> {
             &MetadataOptions::default(),
         )
         .map_err(|e| DspError::Decode(format!("Unsupported container {}: {e}", path.display())))?;
+
+    let mut embedded = EmbeddedAudioTags::default();
+    let mut harvest_rev = |rev: &symphonia::core::meta::MetadataRevision| {
+        for tag in rev.tags() {
+            let val = tag.value.to_string().trim().to_string();
+            if val.is_empty() {
+                continue;
+            }
+            match tag.std_key {
+                Some(StandardTagKey::TrackTitle) if embedded.title.is_none() => {
+                    embedded.title = Some(val);
+                }
+                Some(StandardTagKey::Artist) | Some(StandardTagKey::AlbumArtist)
+                    if embedded.artist.is_none() =>
+                {
+                    embedded.artist = Some(val);
+                }
+                Some(StandardTagKey::Album) if embedded.album.is_none() => {
+                    embedded.album = Some(val);
+                }
+                Some(StandardTagKey::Genre) if embedded.genre.is_none() => {
+                    embedded.genre = Some(val);
+                }
+                Some(StandardTagKey::Label) if embedded.label.is_none() => {
+                    embedded.label = Some(val);
+                }
+                _ => {
+                    if embedded.label.is_none()
+                        && (tag.key.eq_ignore_ascii_case("TPUB")
+                            || tag.key.eq_ignore_ascii_case("LABEL")
+                            || tag.key.eq_ignore_ascii_case("PUBLISHER"))
+                    {
+                        embedded.label = Some(val);
+                    }
+                }
+            }
+        }
+    };
+
+    if let Some(meta) = probed.metadata.get() {
+        if let Some(rev) = meta.current() {
+            harvest_rev(rev);
+        }
+    }
+    if let Some(rev) = probed.format.metadata().current() {
+        harvest_rev(rev);
+    }
 
     let mut format = probed.format;
     let track = format
@@ -149,6 +207,7 @@ pub fn decode_audio_file(path: &Path) -> Result<DecodedMonoPcm> {
         channels: channels.min(2),
         sample_rate,
         bit_depth,
+        tags: embedded,
     })
 }
 
@@ -208,6 +267,7 @@ pub fn analyze_audio_file(path: &Path) -> Result<AudioAnalysisResult> {
         key,
         lufs,
         waveform,
+        tags: decoded.tags,
     })
 }
 

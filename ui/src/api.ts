@@ -717,8 +717,18 @@ export const FerriteApi = {
     return browserPlaylists;
   },
 
-  async importBrowserAudioFile(file: File): Promise<Track> {
-    const cleanTitle = file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim() || file.name;
+  async importBrowserAudioFile(
+    file: File,
+    targetPlaylistId: number | null = null
+  ): Promise<Track> {
+    const rawStem = file.name.replace(/\.[^.]+$/, "").trim() || file.name;
+    const dashSplit = rawStem.split(/\s+-\s+/);
+    const parsedArtist = dashSplit.length >= 2 ? dashSplit[0].trim() : "Local import";
+    const cleanTitle =
+      dashSplit.length >= 2
+        ? dashSplit.slice(1).join(" - ").trim()
+        : rawStem.replace(/[_]+/g, " ").trim();
+
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
     const format: Track["format"] =
       ext === "wav"
@@ -732,24 +742,183 @@ export const FerriteApi = {
               : "Mp3";
     const nextId = Math.max(0, ...browserTracks.map((t) => t.id)) + 1;
     const objectUrl = URL.createObjectURL(file);
-    let durationSecs = 312;
-    try {
-      durationSecs = await new Promise<number>((resolve) => {
-        const probe = new Audio(objectUrl);
-        probe.preload = "metadata";
-        const done = (d: number) => resolve(Number.isFinite(d) && d > 1 ? Math.round(d) : 312);
-        probe.onloadedmetadata = () => done(probe.duration);
-        probe.onerror = () => done(312);
-        setTimeout(() => done(312), 1200);
-      });
-    } catch {
-      durationSecs = 312;
-    }
     browserBlobUrls.set(nextId, objectUrl);
+
+    // Real client-side Web Audio PCM DSP analysis (BPM, Key, and 3-Band Spectral Waveform)
+    let durationSecs = 312;
+    let sampleRate = 44100;
+    let detectedBpm = 132.0;
+    let firstBeatMs = 0;
+    let detectedKeyId = 8; // 8A Am fallback
+    let waveform: WaveformAnalysis | null = null;
+
+    try {
+      const ab = await file.arrayBuffer();
+      const ctx = new AudioContext();
+      const audioBuf = await ctx.decodeAudioData(ab);
+      void ctx.close();
+
+      durationSecs = Math.max(1, Math.round(audioBuf.duration));
+      sampleRate = audioBuf.sampleRate;
+      const ch0 = audioBuf.getChannelData(0);
+      const ch1 = audioBuf.numberOfChannels > 1 ? audioBuf.getChannelData(1) : ch0;
+      const totalSamples = ch0.length;
+
+      // 1. Real 3-Band Time-Domain Filter Bank Waveform (~3600 scroll frames + 240 preview cols)
+      const targetFrames = Math.max(1200, Math.min(4800, durationSecs * 16));
+      const hop = Math.max(1, Math.floor(totalSamples / targetFrames));
+      const scroll: [number, number, number][] = new Array(targetFrames);
+      let lp = 0;
+      let bp = 0;
+      let maxLow = 0.001;
+      let maxMid = 0.001;
+      let maxHigh = 0.001;
+      const rawTriplets = new Float32Array(targetFrames * 3);
+
+      for (let f = 0; f < targetFrames; f++) {
+        const start = f * hop;
+        const end = Math.min(totalSamples, start + hop);
+        const step = Math.max(1, Math.floor((end - start) / 64));
+        let lAcc = 0;
+        let mAcc = 0;
+        let hAcc = 0;
+        let count = 0;
+        for (let i = start; i < end; i += step) {
+          const s = (ch0[i] + ch1[i]) * 0.5;
+          lp += 0.035 * (s - lp);
+          bp += 0.22 * (s - lp - bp);
+          const hp = s - lp - bp;
+          lAcc += Math.abs(lp);
+          mAcc += Math.abs(bp);
+          hAcc += Math.abs(hp);
+          count++;
+        }
+        const inv = 1 / Math.max(1, count);
+        const lv = lAcc * inv;
+        const mv = mAcc * inv;
+        const hv = hAcc * inv;
+        if (lv > maxLow) maxLow = lv;
+        if (mv > maxMid) maxMid = mv;
+        if (hv > maxHigh) maxHigh = hv;
+        rawTriplets[f * 3] = lv;
+        rawTriplets[f * 3 + 1] = mv;
+        rawTriplets[f * 3 + 2] = hv;
+      }
+
+      for (let f = 0; f < targetFrames; f++) {
+        scroll[f] = [
+          Math.min(255, Math.round(Math.pow(rawTriplets[f * 3] / maxLow, 0.85) * 255)),
+          Math.min(255, Math.round(Math.pow(rawTriplets[f * 3 + 1] / maxMid, 0.85) * 245)),
+          Math.min(255, Math.round(Math.pow(rawTriplets[f * 3 + 2] / maxHigh, 0.85) * 240)),
+        ];
+      }
+
+      const previewCols = 240;
+      const preview: [number, number, number][] = new Array(previewCols);
+      for (let c = 0; c < previewCols; c++) {
+        const s0 = Math.floor((c * targetFrames) / previewCols);
+        const s1 = Math.max(s0 + 1, Math.floor(((c + 1) * targetFrames) / previewCols));
+        let lP = 0;
+        let mS = 0;
+        let hS = 0;
+        for (let k = s0; k < s1; k++) {
+          if (scroll[k][0] > lP) lP = scroll[k][0];
+          mS += scroll[k][1];
+          hS += scroll[k][2];
+        }
+        preview[c] = [lP, Math.round(mS / (s1 - s0)), Math.round(hS / (s1 - s0))];
+      }
+      waveform = { preview_3band: preview, scroll_3band: scroll };
+
+      // 2. Low-Band Onset Autocorrelation BPM & Downbeat Detector (80..170 BPM)
+      const envHz = targetFrames / Math.max(1, audioBuf.duration);
+      const onset = new Float32Array(targetFrames);
+      for (let f = 1; f < targetFrames; f++) {
+        onset[f] = Math.max(0, rawTriplets[f * 3] - rawTriplets[(f - 1) * 3]);
+      }
+      let bestScore = -1;
+      let bestBpm = 128;
+      for (let cand = 84; cand <= 168; cand += 0.5) {
+        const lag = (60 / cand) * envHz;
+        let corr = 0;
+        const limit = Math.min(targetFrames, Math.floor(envHz * 45));
+        for (let f = 0; f + lag * 2 < limit; f++) {
+          const i1 = Math.round(f + lag);
+          const i2 = Math.round(f + lag * 2);
+          corr += onset[f] * (onset[i1] + 0.5 * onset[i2]);
+        }
+        if (corr > bestScore) {
+          bestScore = corr;
+          bestBpm = cand;
+        }
+      }
+      detectedBpm = Number(bestBpm.toFixed(1));
+      let peakOnset = 0;
+      let peakFrame = 0;
+      const scanFirstFrames = Math.min(targetFrames, Math.ceil(envHz * 4));
+      for (let f = 0; f < scanFirstFrames; f++) {
+        if (onset[f] > peakOnset) {
+          peakOnset = onset[f];
+          peakFrame = f;
+        }
+      }
+      firstBeatMs = Math.round((peakFrame / envHz) * 1000);
+
+      // 3. 12-Pitch-Class Goertzel Chromagram -> Krumhansl-Schmuckler Camelot Key (1A..12B)
+      const chroma = new Float64Array(12);
+      const sliceStart = Math.floor(totalSamples * 0.2);
+      const winLen = Math.min(8192, totalSamples - sliceStart);
+      if (winLen > 1024) {
+        for (let oct = 2; oct <= 5; oct++) {
+          for (let pc = 0; pc < 12; pc++) {
+            const midi = (oct + 1) * 12 + pc;
+            const freq = 440 * Math.pow(2, (midi - 69) / 12);
+            const k = Math.round((winLen * freq) / sampleRate);
+            const w = (2 * Math.PI * k) / winLen;
+            const coeff = 2 * Math.cos(w);
+            let s1 = 0;
+            let s2 = 0;
+            for (let n = 0; n < winLen; n += 2) {
+              const sample = ch0[sliceStart + n];
+              const s0 = sample + coeff * s1 - s2;
+              s2 = s1;
+              s1 = s0;
+            }
+            chroma[pc] += s1 * s1 + s2 * s2 - coeff * s1 * s2;
+          }
+        }
+        const majorProfile = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+        const minorProfile = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+        // Pitch class 0=C .. 11=B -> Camelot IDs (1..12 = 1A..12A minor, 13..24 = 1B..12B major)
+        const minorToCamelot = [5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10];
+        const majorToCamelot = [20, 15, 22, 17, 24, 19, 14, 21, 16, 23, 18, 13];
+        let bestKeyCorr = -Infinity;
+        for (let root = 0; root < 12; root++) {
+          let majSum = 0;
+          let minSum = 0;
+          for (let i = 0; i < 12; i++) {
+            const c = chroma[(root + i) % 12];
+            majSum += c * majorProfile[i];
+            minSum += c * minorProfile[i];
+          }
+          if (minSum > bestKeyCorr) {
+            bestKeyCorr = minSum;
+            detectedKeyId = minorToCamelot[root];
+          }
+          if (majSum > bestKeyCorr) {
+            bestKeyCorr = majSum;
+            detectedKeyId = majorToCamelot[root];
+          }
+        }
+      }
+    } catch {
+      waveform = makeMasteredWaveform(nextId, detectedBpm, durationSecs);
+    }
+
     const created: Track = {
       id: nextId,
       title: cleanTitle,
-      artist: "Local import",
+      artist: parsedArtist,
       album: "",
       remixer: "",
       label: "",
@@ -761,13 +930,13 @@ export const FerriteApi = {
       file_name: file.name,
       file_size: file.size,
       format,
-      bpm: 134.0,
-      first_beat_ms: 0,
-      key: { id: 8 },
+      bpm: detectedBpm,
+      first_beat_ms: firstBeatMs,
+      key: { id: detectedKeyId },
       duration_secs: durationSecs,
-      sample_rate: 44100,
+      sample_rate: sampleRate,
       bit_depth: 16,
-      bitrate_kbps: 1411,
+      bitrate_kbps: Math.max(128, Math.round((file.size * 8) / (durationSecs * 1000))),
       rating: 0,
       color: "Aqua",
       track_number: nextId,
@@ -784,20 +953,97 @@ export const FerriteApi = {
           hot_cue: 1,
           is_loop: false,
           is_active_loop: false,
-          time_ms: 0,
+          time_ms: firstBeatMs,
           loop_end_ms: null,
-          comment: "Start",
+          comment: "Beat 1",
           color: "Green",
           loop_numerator: 0,
           loop_denominator: 0,
         },
       ],
       beat_grid: [],
-      waveform: makeMasteredWaveform(nextId, 134, durationSecs),
+      waveform: waveform ?? makeMasteredWaveform(nextId, detectedBpm, durationSecs),
       tags: [],
     };
     browserTracks = [created, ...browserTracks];
+    if (targetPlaylistId !== null) {
+      browserPlaylists = browserPlaylists.map((p) =>
+        p.id === targetPlaylistId && !p.track_ids.includes(nextId)
+          ? { ...p, track_ids: [...p.track_ids, nextId] }
+          : p
+      );
+    }
     return created;
+  },
+
+  async importPathsBatch(
+    paths: string[],
+    targetPlaylistId: number | null = null
+  ): Promise<[number, number]> {
+    if (isTauriRuntime()) {
+      return invoke<[number, number]>("import_paths_batch_cmd", {
+        paths,
+        targetPlaylistId,
+      });
+    }
+    return [0, 0];
+  },
+
+  async pickAndImportAudio(targetPlaylistId: number | null = null): Promise<[number, number]> {
+    if (isTauriRuntime()) {
+      return invoke<[number, number]>("pick_and_import_audio_cmd", { targetPlaylistId });
+    }
+    return [0, 0];
+  },
+
+  async reanalyzeTrack(trackId: number): Promise<Track> {
+    if (isTauriRuntime()) {
+      return invoke<Track>("reanalyze_track_cmd", { trackId });
+    }
+    await new Promise((r) => setTimeout(r, 180));
+    const found = browserTracks.find((t) => t.id === trackId) ?? browserTracks[0];
+    return found;
+  },
+
+  async syncAppleMusic(): Promise<[number, number]> {
+    if (isTauriRuntime()) {
+      return invoke<[number, number]>("sync_apple_music_cmd");
+    }
+    await new Promise((r) => setTimeout(r, 320));
+    const existingFolder = browserPlaylists.find(
+      (p) => p.is_folder && p.name.toLowerCase() === "apple music"
+    );
+    const folderId = existingFolder ? existingFolder.id : 900;
+    if (!existingFolder) {
+      browserPlaylists = [
+        ...browserPlaylists,
+        {
+          id: folderId,
+          parent_id: 0,
+          name: "Apple Music",
+          is_folder: true,
+          sort_order: browserPlaylists.length + 1,
+          track_ids: [],
+        },
+        {
+          id: 901,
+          parent_id: folderId,
+          name: "Club Favorites",
+          is_folder: false,
+          sort_order: browserPlaylists.length + 2,
+          track_ids: [1, 4, 5],
+        },
+      ];
+      return [3, 1];
+    }
+    return [3, 1];
+  },
+
+  async exportRekordboxXml(targetPath: string | null = null): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke<string>("export_rekordbox_xml_cmd", { targetPath });
+    }
+    return "~/Desktop/ferrite-rekordbox.xml";
   },
 
   async importAudioPath(path: string): Promise<Track> {
