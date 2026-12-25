@@ -3,6 +3,7 @@ import * as React from 'react'
 import { useDirection } from '@base-ui/react/direction-provider'
 import { Menu as MenuPrimitive } from '@base-ui/react/menu'
 
+import { HUD_MOTION, HUD_SURFACE } from '@/lib/hud'
 import { cn } from '@/lib/utils'
 
 type DropdownMenuSize = 'sm' | 'default'
@@ -21,15 +22,15 @@ const SIZES = {
     shortcut: 'text-xs',
   },
   default: {
-    panel: 'min-w-48 rounded-xl p-1.5',
-    row: 'min-h-8 gap-2 rounded-sm px-2.5 py-1.5 text-sm',
-    check: 'min-h-8 gap-2 rounded-sm py-1.5 ps-2.5 pe-9 text-sm',
-    mark: 'end-2.5',
+    panel: 'min-w-48 rounded-xl p-1',
+    row: 'min-h-7 gap-2 rounded-lg px-2 py-1 text-[13px]',
+    check: 'min-h-7 gap-2 rounded-lg py-1 ps-2 pe-8 text-[13px]',
+    mark: 'end-2',
 
-    inset: 'data-inset:ps-8.5',
-    icon: "[&_svg:not([class*='size-'])]:size-4",
-    label: 'px-2.5 py-1 text-xs',
-    separator: '-mx-1.5 my-1.5',
+    inset: 'data-inset:ps-8',
+    icon: "[&_svg:not([class*='size-'])]:size-3.5",
+    label: 'px-2 py-1 text-[11px]',
+    separator: '-mx-1 my-1',
     shortcut: 'text-xs',
   },
 } as const
@@ -143,7 +144,9 @@ function DropdownMenuContent({
 
             render={openState}
             className={cn(
-              'z-50 max-h-(--available-height) w-(--anchor-width) origin-(--transform-origin) overflow-x-hidden overflow-y-auto border border-border bg-popover text-popover-foreground shadow-lg duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] outline-none data-closed:animate-out data-closed:overflow-hidden data-closed:fade-out-0 data-closed:zoom-out-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95',
+              'z-50 max-h-(--available-height) w-(--anchor-width) origin-(--transform-origin) overflow-x-hidden overflow-y-auto',
+              HUD_SURFACE,
+              HUD_MOTION,
               SIZES[resolved].panel,
               className,
             )}
@@ -277,7 +280,7 @@ function DropdownMenuSubContent({
       alignOffset={alignOffset}
       side={side ?? (direction === 'rtl' ? 'left' : 'right')}
       sideOffset={sideOffset}
-      className={cn('w-auto min-w-44 shadow-lg', className)}
+      className={cn('w-auto min-w-44', className)}
       {...props}
     />
   )

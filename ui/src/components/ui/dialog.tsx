@@ -3,6 +3,7 @@ import * as React from 'react'
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
 import { cva, type VariantProps } from 'class-variance-authority'
 
+import { HUD_MOTION, HUD_SURFACE } from '@/lib/hud'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 
@@ -78,7 +79,7 @@ function DialogOverlay({ className, ...props }: DialogPrimitive.Backdrop.Props) 
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
       className={cn(
-        'fixed inset-0 isolate z-50 bg-foreground/20 duration-250 ease-out data-closed:animate-out data-closed:fade-out-0 data-open:animate-in data-open:fade-in-0',
+        'fixed inset-0 isolate z-50 bg-black/25 duration-150 ease-out dark:bg-black/55 data-closed:animate-out data-closed:fade-out-0 data-open:animate-in data-open:fade-in-0',
         className,
       )}
       render={radixState}
@@ -87,9 +88,12 @@ function DialogOverlay({ className, ...props }: DialogPrimitive.Backdrop.Props) 
   )
 }
 
-// No default width step: callers set `max-w-*` / `sm:max-w-*`, and the base `max-w-lg` yields to either.
+// No default width step: callers set `max-w-*` / `sm:max-w-*`, and the base `max-w-[390px]` yields to either.
 const dialogContentVariants = cva(
-  'fixed top-1/2 left-1/2 z-50 grid max-h-[90vh] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-3xl bg-popover px-7 pt-7 pb-5 text-sm text-popover-foreground ring-1 ring-foreground/10 shadow-2xl outline-none',
+  [
+    'fixed top-1/2 left-1/2 z-50 grid max-h-[90vh] w-[calc(100%-2rem)] max-w-[390px] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-[14px] p-5 text-sm',
+    HUD_SURFACE,
+  ],
   {
     variants: {
       size: {
@@ -103,9 +107,6 @@ const dialogContentVariants = cva(
     },
   },
 )
-
-const DIALOG_RISE =
-  'duration-250 ease-out data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:slide-out-to-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:slide-in-from-bottom-4 motion-reduce:data-closed:zoom-out-100 motion-reduce:data-closed:slide-out-to-bottom-0 motion-reduce:data-open:zoom-in-100 motion-reduce:data-open:slide-in-from-bottom-0'
 
 const DIALOG_SETTLE = cn(
   'z-[52] transition-[scale,opacity,filter] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]',
@@ -173,13 +174,13 @@ function DialogLayerPopup({
       {/* A dialog above another gets its own backdrop, unless the one beneath steps back. */}
       <DialogOverlay
         forceRender={nested}
-        className={cn(nested && 'z-[51]', nested && stepBack && 'bg-transparent')}
+        className={cn(nested && 'z-[51]', nested && stepBack && 'bg-transparent dark:bg-transparent')}
       />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
           dialogContentVariants({ size }),
-          nested ? DIALOG_SETTLE : DIALOG_RISE,
+          nested ? DIALOG_SETTLE : HUD_MOTION,
           beneath.stacked && DIALOG_STEP_BACK,
           beneath.stepBack && DIALOG_STEPPED_BACK,
           className,
@@ -191,9 +192,9 @@ function DialogLayerPopup({
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
-            className="absolute end-5 top-5 inline-flex size-8 cursor-pointer items-center justify-center rounded-full bg-foreground/5 text-muted-foreground transition-[background-color,color,scale,box-shadow] duration-150 ease-out hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
+            className="absolute end-3.5 top-3.5 inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 ease-out hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none"
           >
-            <IconX className="size-4" />
+            <IconX className="size-3.5" />
             <span className="sr-only">Close</span>
           </DialogPrimitive.Close>
         )}
@@ -247,7 +248,7 @@ function DialogFooter({
 const dialogTitleVariants = cva('font-semibold tracking-tight', {
   variants: {
     size: {
-      default: 'text-lg leading-none',
+      default: 'text-[15px] leading-5',
       lg: 'text-2xl leading-tight text-balance',
     },
   },
@@ -275,7 +276,7 @@ function DialogDescription({ className, ...props }: DialogPrimitive.Description.
     <DialogPrimitive.Description
       data-slot="dialog-description"
       className={cn(
-        'text-sm text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground',
+        'text-[13px] leading-[1.45] text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground',
         className,
       )}
       {...props}

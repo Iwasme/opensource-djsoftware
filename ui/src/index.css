@@ -5,16 +5,20 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
-  --radius-sm: calc(var(--radius) * 0.65);
-  --radius-md: calc(var(--radius) * 0.85);
+  --radius-sm: calc(var(--radius) * 0.5);
+  --radius-md: calc(var(--radius) * 0.75);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.35);
+  --radius-xl: calc(var(--radius) * 1.5);
   --radius-2xl: calc(var(--radius) * 1.75);
   --radius-3xl: calc(var(--radius) * 2.25);
   --radius-4xl: calc(var(--radius) * 2.5);
   --color-error: hsl(var(--destructive));
   --color-info: hsl(var(--accent-ink));
   --color-sidebar: hsl(var(--sidebar-background));
+  --color-phosphor: var(--phosphor);
+  --color-phosphor-ink: var(--phosphor-ink);
+  --color-well: var(--well);
+  --color-key-idle: var(--key-idle);
 }
 
 @theme {
@@ -27,124 +31,129 @@
     --font-code: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
     --font-mono: var(--font-sans);
 
-    /* Kobra Design Eng House Curves */
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
     --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
     --ease-exit: cubic-bezier(0.4, 0, 0.6, 1);
     --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
     --ease-swap: cubic-bezier(0.2, 0, 0, 1);
 
-    /* Kobra Light Theme — crisp untinted Apple / Linear surfaces */
-    --background: 0 0% 98.6%;
-    --foreground: 0 0% 5.5%;
+    /* Light: warm alabaster. Ground #efede7, surfaces #f8f7f3, wells #e4e1d8. */
+    --background: 45 20% 92.2%;
+    --foreground: 60 2.6% 7.6%;
 
-    --card: 0 0% 100%;
-    --card-foreground: 0 0% 5.5%;
+    --card: 48 26% 96.3%;
+    --card-foreground: 60 2.6% 7.6%;
 
-    --popover: 0 0% 100%;
-    --popover-foreground: 0 0% 5.5%;
+    --popover: 48 33% 97.6%;
+    --popover-foreground: 60 2.6% 7.6%;
 
-    --primary: 0 0% 7%;
-    --primary-foreground: 0 0% 98.5%;
-    --primary-glow: 215 90% 60%;
+    --primary: 60 2.6% 7.6%;
+    --primary-foreground: 48 26% 96.3%;
+    --primary-glow: 14 84% 50%;
 
-    --secondary: 0 0% 95.2%;
-    --secondary-foreground: 0 0% 8%;
+    --secondary: 45 18% 87.1%;
+    --secondary-foreground: 60 2.6% 7.6%;
 
-    --muted: 0 0% 94.8%;
-    --muted-foreground: 0 0% 38%;
+    --muted: 45 18% 87.1%;
+    --muted-foreground: 45 4.5% 34.5%;
 
-    --accent: 0 0% 94.4%;
-    --accent-foreground: 0 0% 7%;
-    --accent-ink: 212 100% 42%;
+    --accent: 45 18% 87.1%;
+    --accent-foreground: 60 2.6% 7.6%;
+    --accent-ink: 14 82% 50%;
 
-    --destructive: 357 92% 48%;
-    --destructive-foreground: 0 0% 98.5%;
+    --destructive: 4 74% 44%;
+    --destructive-foreground: 48 26% 96.3%;
 
-    --warning: 34 95% 38%;
+    --warning: 34 90% 34%;
     --warning-foreground: 0 0% 100%;
 
-    --success: 146 78% 29%;
+    --success: 152 60% 28%;
     --success-foreground: 0 0% 100%;
 
-    --border: 0 0% 90.8%;
-    --border-strong: 0 0% 82.5%;
-    --input: 0 0% 89.2%;
-    --ring: 0 0% 62%;
+    --border: 0 0% 0% / 0.075;
+    --border-strong: 0 0% 0% / 0.18;
+    --input: 0 0% 0% / 0.12;
+    --ring: 45 4% 55%;
 
     --radius: 0.5rem;
 
-    --sidebar-background: 0 0% 97.2%;
-    --sidebar-foreground: 0 0% 34%;
-    --sidebar-primary: 0 0% 7%;
-    --sidebar-primary-foreground: 0 0% 98.5%;
-    --sidebar-accent: 0 0% 93.4%;
-    --sidebar-accent-foreground: 0 0% 6%;
-    --sidebar-border: 0 0% 90.8%;
-    --sidebar-ring: 0 0% 62%;
+    --sidebar-background: 45 20% 92.2%;
+    --sidebar-foreground: 45 4.5% 34.5%;
+    --sidebar-primary: 60 2.6% 7.6%;
+    --sidebar-primary-foreground: 48 26% 96.3%;
+    --sidebar-accent: 45 18% 87.1%;
+    --sidebar-accent-foreground: 60 2.6% 7.6%;
+    --sidebar-border: 0 0% 0% / 0.075;
+    --sidebar-ring: 45 4% 55%;
 
-    --shadow-ring:
-      0 0 0 1px rgb(0 0 0 / 0.055),
-      0 1px 2px -1px rgb(0 0 0 / 0.05),
-      0 2px 6px 0 rgb(0 0 0 / 0.035);
-    --shadow-float:
-      0 0 0 1px rgb(0 0 0 / 0.06),
-      0 6px 16px -4px rgb(0 0 0 / 0.08),
-      0 16px 36px -8px rgb(0 0 0 / 0.09);
+    /* Hardware: accent light, recessed wells and the keys that sit in them. */
+    --phosphor: #e84a18;
+    --phosphor-ink: #e84a18;
+    --well: rgb(0 0 0 / 0.055);
+    --well-shadow: inset 0 1px 2px rgb(0 0 0 / 0.1), inset 0 0 0 1px rgb(0 0 0 / 0.035);
+    --key: #f8f7f3;
+    --key-hover: #fdfcf9;
+    --key-pressed: #dcd8cd;
+    --key-shadow: 0 1px 1.5px rgb(0 0 0 / 0.13), inset 0 1px 0 rgb(255 255 255 / 0.8);
+    --key-idle: #85827a;
   }
 
   .dark {
-    /* Kobra Dark Theme — pure untinted obsidian studio surfaces */
-    --background: 0 0% 6.4%;
-    --foreground: 0 0% 96.5%;
+    /* Dark: anodized graphite. Ground #0c0d0f, panels #121316, wells #08090b. */
+    --background: 220 11% 5.3%;
+    --foreground: 240 10% 96.1%;
 
-    --card: 0 0% 9.2%;
-    --card-foreground: 0 0% 96.5%;
+    --card: 225 10% 7.8%;
+    --card-foreground: 240 10% 96.1%;
 
-    --popover: 0 0% 11.4%;
-    --popover-foreground: 0 0% 96.5%;
+    --popover: 225 8% 9.8%;
+    --popover-foreground: 240 10% 96.1%;
 
-    --primary: 0 0% 94%;
-    --primary-foreground: 0 0% 7%;
+    --primary: 240 10% 96.1%;
+    --primary-foreground: 220 11% 5.3%;
 
-    --secondary: 0 0% 13.8%;
-    --secondary-foreground: 0 0% 95%;
+    --secondary: 225 7% 13%;
+    --secondary-foreground: 240 10% 96.1%;
 
-    --muted: 0 0% 13.5%;
-    --muted-foreground: 0 0% 62%;
+    --muted: 225 7% 13%;
+    --muted-foreground: 224 4.4% 50.8%;
 
-    --accent: 0 0% 14.5%;
-    --accent-foreground: 0 0% 97%;
-    --accent-ink: 210 95% 74%;
+    --accent: 225 7% 13%;
+    --accent-foreground: 240 10% 96.1%;
+    --accent-ink: 14 100% 57%;
 
-    --destructive: 358 95% 66%;
-    --destructive-foreground: 0 0% 8%;
+    --destructive: 4 90% 64%;
+    --destructive-foreground: 220 11% 5.3%;
 
     --warning: 37 86% 65%;
-    --warning-foreground: 0 0% 8%;
+    --warning-foreground: 220 11% 5.3%;
 
-    --success: 144 62% 62%;
-    --success-foreground: 0 0% 8%;
+    --success: 152 52% 54%;
+    --success-foreground: 220 11% 5.3%;
 
-    --border: 0 0% 15.2%;
-    --border-strong: 0 0% 23%;
-    --input: 0 0% 17.5%;
-    --ring: 0 0% 46%;
+    --border: 0 0% 100% / 0.07;
+    --border-strong: 0 0% 100% / 0.16;
+    --input: 0 0% 100% / 0.1;
+    --ring: 224 4.4% 50.8%;
 
-    --sidebar-background: 0 0% 5.2%;
-    --sidebar-foreground: 0 0% 64%;
-    --sidebar-primary: 0 0% 94%;
-    --sidebar-primary-foreground: 0 0% 7%;
-    --sidebar-accent: 0 0% 12.2%;
-    --sidebar-accent-foreground: 0 0% 97%;
-    --sidebar-border: 0 0% 13.5%;
-    --sidebar-ring: 0 0% 46%;
+    --sidebar-background: 220 11% 5.3%;
+    --sidebar-foreground: 224 4.4% 56%;
+    --sidebar-primary: 240 10% 96.1%;
+    --sidebar-primary-foreground: 220 11% 5.3%;
+    --sidebar-accent: 225 7% 13%;
+    --sidebar-accent-foreground: 240 10% 96.1%;
+    --sidebar-border: 0 0% 100% / 0.07;
+    --sidebar-ring: 224 4.4% 50.8%;
 
-    --shadow-ring: 0 0 0 1px rgb(255 255 255 / 0.075);
-    --shadow-float:
-      0 0 0 1px rgb(255 255 255 / 0.09),
-      0 12px 32px -6px rgb(0 0 0 / 0.55),
-      0 4px 10px -2px rgb(0 0 0 / 0.35);
+    --phosphor: #ff5a26;
+    --phosphor-ink: #fb923c;
+    --well: rgb(0 0 0 / 0.45);
+    --well-shadow: inset 0 1px 3px rgb(0 0 0 / 0.6), 0 1px 0 rgb(255 255 255 / 0.035);
+    --key: #1a1b1f;
+    --key-hover: #202126;
+    --key-pressed: #0e0f11;
+    --key-shadow: 0 1px 1.5px rgb(0 0 0 / 0.5), inset 0 1px 0 rgb(255 255 255 / 0.045);
+    --key-idle: #52555c;
   }
 }
 
@@ -170,7 +179,7 @@
     color-scheme: dark;
   }
 
-  /* Suppress color smearing during theme switch (better-ui rule) */
+  /* Suppress color smearing during theme switch */
   html.theme-switching *,
   html.theme-switching *::before,
   html.theme-switching *::after {
@@ -209,10 +218,150 @@
   }
 }
 
-.card-ring {
-  box-shadow: var(--shadow-ring);
-}
+@layer components {
+  /* Recessed trough that holds a group of keys. */
+  .keywell {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--well);
+    box-shadow: var(--well-shadow);
+  }
 
-.float-surface {
-  box-shadow: var(--shadow-float);
+  .key {
+    position: relative;
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    height: 26px;
+    border-radius: 6px;
+    background: var(--key);
+    box-shadow: var(--key-shadow);
+    color: hsl(var(--foreground));
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    outline: none;
+    transition:
+      background-color 120ms var(--ease-out),
+      box-shadow 120ms var(--ease-out),
+      color 120ms var(--ease-out);
+  }
+
+  .key:hover:not(:disabled) {
+    background: var(--key-hover);
+  }
+
+  /* Pressed in: held down, latched on, or with its panel open. */
+  .key:active:not(:disabled),
+  .key[aria-pressed="true"],
+  .key[data-popup-open] {
+    background: var(--key-pressed);
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.25);
+  }
+
+  .key[aria-pressed="true"] {
+    color: var(--phosphor-ink);
+  }
+
+  .key:focus-visible {
+    box-shadow: 0 0 0 2px hsl(var(--ring));
+  }
+
+  .key:disabled {
+    color: var(--key-idle);
+  }
+
+  /* Indicator light. */
+  .led {
+    border-radius: 9999px;
+    background: var(--phosphor);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--phosphor) 65%, transparent);
+  }
+
+  /* The display is the same dark glass in both themes. */
+  .oled {
+    position: relative;
+    overflow: hidden;
+    border-radius: 10px;
+    background: #090a0c;
+    box-shadow:
+      0 1px 0 rgb(255 255 255 / 0.05),
+      0 0 0 1px rgb(0 0 0 / 0.35);
+  }
+
+  .oled::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 0.055),
+      inset 0 2px 10px rgb(0 0 0 / 0.7);
+  }
+
+  .oled-grid {
+    background-image:
+      linear-gradient(to right, rgb(255 214 190 / 0.022) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(255 214 190 / 0.022) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+
+  .telemetry {
+    font-family: var(--font-code);
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pitch {
+    width: 100%;
+    height: 14px;
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+    outline: none;
+  }
+
+  .pitch::-webkit-slider-runnable-track {
+    height: 2px;
+    border-radius: 1px;
+    background: hsl(var(--border-strong));
+  }
+
+  .pitch::-moz-range-track {
+    height: 2px;
+    border-radius: 1px;
+    background: hsl(var(--border-strong));
+  }
+
+  .pitch::-webkit-slider-thumb {
+    appearance: none;
+    width: 4px;
+    height: 12px;
+    margin-top: -5px;
+    border-radius: 1.5px;
+    background: hsl(var(--foreground));
+  }
+
+  .pitch::-moz-range-thumb {
+    width: 4px;
+    height: 12px;
+    border: 0;
+    border-radius: 1.5px;
+    background: hsl(var(--foreground));
+  }
+
+  .pitch:focus-visible::-webkit-slider-thumb {
+    background: var(--phosphor);
+  }
+
+  .pitch:focus-visible::-moz-range-thumb {
+    background: var(--phosphor);
+  }
 }

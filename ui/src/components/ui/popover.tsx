@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover'
 
+import { HUD_MOTION, HUD_SURFACE } from '@/lib/hud'
 import { cn } from '@/lib/utils'
 
 // Callers (and Radix) take `onOpenChange(open)`; Base UI's event details stay internal.
@@ -73,19 +74,19 @@ function PopoverContent({
         collisionAvoidance={collisionAvoidance}
         anchor={anchor}
         positionMethod={positionMethod}
-        arrowPadding={14}
         className={cn('isolate z-[100]', positionerClassName)}
       >
         <PopoverPrimitive.Popup
           data-slot="popover-content"
           className={cn(
-            'popover-panel z-50 w-72 origin-(--transform-origin) rounded-xl border border-border bg-popover p-2.5 text-sm text-popover-foreground shadow-lg outline-hidden',
+            'z-50 w-72 origin-(--transform-origin) rounded-xl p-3 text-sm',
+            HUD_SURFACE,
+            HUD_MOTION,
             className,
           )}
           render={radixState}
           {...props}
         >
-          <PopoverPrimitive.Arrow data-slot="popover-arrow" className="popover-arrow" />
           {children}
         </PopoverPrimitive.Popup>
       </PopoverPrimitive.Positioner>
