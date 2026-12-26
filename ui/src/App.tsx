@@ -33,7 +33,6 @@ import { motion, MotionConfig } from "motion/react";
 import { toast } from "sonner";
 
 import { PitchWakeSlider } from "@/components/bencho/PitchWakeSlider";
-import { CossBadge } from "@/components/coss/badge";
 import { CossCheckbox } from "@/components/coss/checkbox";
 import {
   SegmentedControl,
@@ -223,9 +222,11 @@ function StatusReadout({
       className="flex items-center justify-between gap-3 rounded-lg bg-foreground/[0.035] px-3 py-2"
     >
       <div className="flex min-w-0 items-center gap-2">
-        <span
-          className={cn("size-2 shrink-0 rounded-full", ok ? "bg-success" : "bg-destructive")}
-        />
+        {ok ? (
+          <Check className="size-3.5 shrink-0 text-foreground" weight="bold" />
+        ) : (
+          <X className="size-3.5 shrink-0 text-destructive" weight="bold" />
+        )}
         <span className="type-caption truncate font-medium text-foreground">{title}</span>
       </div>
       <span className="type-caption shrink-0 text-muted-foreground tabular-nums">{detail}</span>
@@ -1724,7 +1725,6 @@ export const App: React.FC = () => {
             ref={dragChipRef}
             className="pointer-events-none fixed top-0 left-0 z-[120] flex items-center gap-2 rounded-lg border border-border bg-popover px-3 py-1.5 shadow-lg"
           >
-            <span className="led size-1.5" />
             <span className="type-caption max-w-[200px] truncate font-medium text-foreground">
               {selectedTrackIds.includes(draggedTrack.id) && selectedTrackIds.length > 1
                 ? `${selectedTrackIds.length} songs`
@@ -2129,7 +2129,6 @@ export const App: React.FC = () => {
                     className="group flex h-7.5 w-full items-center gap-2 rounded-md px-2 text-[0.8125rem] text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
                   >
                     <HardDrive className="size-3.5 shrink-0 text-muted-foreground group-hover:text-foreground" />
-                    <span className="size-1.5 shrink-0 rounded-full bg-success" aria-hidden />
                     <span className="flex-1 truncate text-start" title={vol.name}>
                       {vol.name}
                     </span>
@@ -2221,20 +2220,16 @@ export const App: React.FC = () => {
                             <PopoverTrigger asChild>
                               <button
                                 type="button"
-                                className="inline-flex items-center gap-1 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="type-caption inline-flex items-center gap-1 rounded text-muted-foreground/75 transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                                 title="Edit tags on this song"
                               >
+                                <span aria-hidden className="text-muted-foreground/45">
+                                  ·
+                                </span>
                                 {activeTrack.tags.length > 0 ? (
-                                  activeTrack.tags.map((tg) => (
-                                    <CossBadge key={tg} variant="secondary" size="sm">
-                                      {tg}
-                                    </CossBadge>
-                                  ))
+                                  <span>{activeTrack.tags.join(", ")}</span>
                                 ) : (
-                                  <CossBadge variant="secondary" size="sm">
-                                    <Plus className="size-2.5" />
-                                    <span>Tag</span>
-                                  </CossBadge>
+                                  <span>Add tag</span>
                                 )}
                               </button>
                             </PopoverTrigger>
@@ -2461,7 +2456,7 @@ export const App: React.FC = () => {
                               {letter}
                               {cue && (
                                 <span
-                                  className="absolute top-[3px] left-1/2 size-[3.5px] -translate-x-1/2 rounded-full"
+                                  className="absolute inset-x-2 bottom-[2px] h-[1.5px]"
                                   style={{ backgroundColor: cueHex }}
                                 />
                               )}
@@ -2616,9 +2611,7 @@ export const App: React.FC = () => {
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-2">
-                        <CossBadge variant="ember" size="sm">
-                          Deck B
-                        </CossBadge>
+                        <span className="type-label font-semibold text-foreground">Deck B</span>
                         <span className="type-body truncate font-medium">
                           {blendTrack ? blendTrack.title : "Drag any song here to test transition"}
                         </span>
@@ -2808,10 +2801,11 @@ export const App: React.FC = () => {
                         <PopoverTrigger asChild>
                           <StudioChip pressed={activeTagFilterCount > 0}>
                             <SlidersHorizontal className="size-3.5" />
-                            <span>Tags</span>
-                            {activeTagFilterCount > 0 && (
-                              <span className="led size-1.5" aria-hidden />
-                            )}
+                            <span>
+                              {activeTagFilterCount > 0
+                                ? `Tags (${activeTagFilterCount})`
+                                : "Tags"}
+                            </span>
                           </StudioChip>
                         </PopoverTrigger>
                         <PopoverContent align="start" className="w-72 p-3.5">
@@ -3277,15 +3271,18 @@ export const App: React.FC = () => {
                               </td>
 
                               <td className="px-1.5 text-xs text-muted-foreground tabular-nums">
-                                {isLoaded ? (
-                                  <span
-                                    className="led block size-[6px]"
-                                    aria-label="Loaded on Deck A"
+                                {isLoaded && isPlaying ? (
+                                  <Play
+                                    className="size-3 text-foreground"
+                                    weight="fill"
+                                    aria-label="Playing on Deck A"
                                   />
                                 ) : isLoadedB ? (
-                                  <span className="font-semibold text-phosphor-ink">B</span>
+                                  <span className="font-semibold text-foreground">B</span>
                                 ) : (
-                                  <span>{idx + 1}</span>
+                                  <span className={cn(isLoaded && "font-semibold text-foreground")}>
+                                    {idx + 1}
+                                  </span>
                                 )}
                               </td>
 
@@ -3347,12 +3344,6 @@ export const App: React.FC = () => {
                                       <span className="text-xs text-muted-foreground/75">
                                         {keyEntry.classic}
                                       </span>
-                                    )}
-                                    {isHarmonic && (
-                                      <span
-                                        className="size-1.5 shrink-0 rounded-full bg-success"
-                                        aria-label="Harmonic match"
-                                      />
                                     )}
                                   </span>
                                 ) : (
@@ -3583,12 +3574,6 @@ export const App: React.FC = () => {
                         onClick={() => chooseUsbTarget(v)}
                         className="flex h-10 w-full items-center gap-2.5 border-t border-border px-3.5 text-start transition-colors outline-none first:border-t-0 hover:bg-foreground/[0.025]"
                       >
-                        <span
-                          className={cn(
-                            "size-2 shrink-0 rounded-full",
-                            selected ? "led" : "bg-foreground/15"
-                          )}
-                        />
                         <HardDrive
                           className={cn(
                             "size-4 shrink-0",
@@ -3603,14 +3588,7 @@ export const App: React.FC = () => {
                         >
                           {v.name}
                         </span>
-                        <span
-                          className={cn(
-                            "type-caption shrink-0",
-                            selected ? "font-medium text-phosphor-ink" : "text-muted-foreground"
-                          )}
-                        >
-                          {selected ? "Selected" : "Ready"}
-                        </span>
+                        {selected && <Check className="size-3.5 shrink-0 text-foreground" />}
                       </button>
                     );
                   })}
