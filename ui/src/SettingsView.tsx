@@ -27,6 +27,7 @@ import {
   type StudioSettings,
   type TagCategory,
   type Track,
+  type WaveformColorMode,
 } from "./types";
 
 type SettingsSection = "tags" | "analysis" | "usb" | "library";
@@ -497,6 +498,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <h2 className="type-title">Track analysis & playback</h2>
 
               <div className="flex flex-col divide-y divide-border rounded-xl border border-border">
+                <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="type-body font-medium">Waveform color style</span>
+                    <SettingHint text="RGB (Rekordbox & Serato Red bass, Green mids, Blue highs), 3Band (CDJ-3000 stacked Blue, Amber & White), or classic CDJ Blue." />
+                  </div>
+                  <SegmentedControl size="sm">
+                    {(
+                      [
+                        ["rgb", "RGB"],
+                        ["3band", "3Band"],
+                        ["blue", "Blue"],
+                      ] as [WaveformColorMode, string][]
+                    ).map(([mode, label]) => (
+                      <SegmentedControlItem
+                        key={mode}
+                        active={(settings.waveform_style ?? "rgb") === mode}
+                        onClick={() =>
+                          void onUpdateSettings({ ...settings, waveform_style: mode })
+                        }
+                      >
+                        {label}
+                      </SegmentedControlItem>
+                    ))}
+                  </SegmentedControl>
+                </div>
+
                 <div className="flex items-center justify-between gap-6 px-4 py-3.5">
                   <span className="type-body font-medium">Musical key format</span>
                   <SegmentedControl size="sm">

@@ -3,7 +3,7 @@ import React, { useEffect, useRef } from "react";
 import type { LoopRange } from "./deckAudio";
 import type { PlaybackClock } from "./playbackClock";
 import { bindScrub } from "./scrubGesture";
-import type { Track } from "./types";
+import type { Track, WaveformColorMode } from "./types";
 import { NEEDLE_RATIO, WaveformRenderer } from "./waveformRenderer";
 
 interface WaveformDeckProps {
@@ -11,8 +11,32 @@ interface WaveformDeckProps {
   clock: PlaybackClock;
   activeLoop: LoopRange | null;
   isDark: boolean;
+  colorMode?: WaveformColorMode;
+  onChangeColorMode?: (mode: WaveformColorMode) => void;
   onSeek: (ms: number) => void;
 }
+
+const WAVEFORM_MODES: readonly {
+  id: WaveformColorMode;
+  label: string;
+  title: string;
+}[] = [
+  {
+    id: "rgb",
+    label: "RGB",
+    title: "RGB spectrum — Red lows, Green mids, Blue highs",
+  },
+  {
+    id: "3band",
+    label: "3Band",
+    title: "CDJ-3000 3Band — Blue lows, Amber mids, White highs",
+  },
+  {
+    id: "blue",
+    label: "Blue",
+    title: "Classic CDJ Blue",
+  },
+];
 
 const WHEEL_OCTAVES_PER_PX = 0.0025;
 const WHEEL_LINE_PX = 16;
@@ -29,11 +53,15 @@ export const WebGpuWaveform: React.FC<WaveformDeckProps> = ({
   clock,
   activeLoop,
   isDark,
+  colorMode = "rgb",
+  onChangeColorMode,
   onSeek,
 }) => {
   const detailRef = useRef<HTMLCanvasElement>(null);
   const overviewRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<WaveformRenderer | null>(null);
+  const colorModeRef = useRef<WaveformColorMode>(colorMode);
+  colorModeRef.current = colorMode;
   const onSeekRef = useRef(onSeek);
   onSeekRef.current = onSeek;
 
@@ -42,6 +70,7 @@ export const WebGpuWaveform: React.FC<WaveformDeckProps> = ({
     const overview = overviewRef.current;
     if (!detail || !overview) return;
     const renderer = new WaveformRenderer(detail, overview);
+    renderer.setColorMode(colorModeRef.current);
     rendererRef.current = renderer;
 
     let shownSecond = -1;
@@ -160,19 +189,53 @@ export const WebGpuWaveform: React.FC<WaveformDeckProps> = ({
   }, [clock, isDark]);
 
   useEffect(() => {
+    rendererRef.current?.setColorMode(colorMode);
+    clock.invalidate();
+  }, [clock, colorMode]);
+
+  useEffect(() => {
     rendererRef.current?.setLoop(activeLoop);
     clock.invalidate();
   }, [clock, activeLoop]);
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
-      <div className="oled-grid min-h-0 flex-1">
+      <div className="oled-grid relative min-h-0 flex-1">
         <canvas
           ref={detailRef}
           className="block size-full cursor-pointer touch-none active:cursor-grabbing"
         />
+        {onChangeColorMode && (
+          <div
+            role="radiogroup"
+            aria-label="Waveform color style"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute end-2 bottom-1.5 z-10 flex items-center gap-0.5 rounded-md bg-[#0b0c10]/82 p-0.5 ring-1 ring-white/[0.1] backdrop-blur-xs"
+          >
+            {WAVEFORM_MODES.map((m) => {
+              const active = colorMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  title={m.title}
+                  onClick={() => onChangeColorMode(m.id)}
+                  className={
+                    active
+                      ? "rounded-[4px] bg-white/[0.16] px-1.5 py-0.5 text-[10.5px] leading-none font-medium text-white transition-colors"
+                      : "rounded-[4px] px-1.5 py-0.5 text-[10.5px] leading-none font-medium text-white/50 transition-colors hover:text-white/85"
+                  }
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
-      <div className="h-6 shrink-0 border-t border-black/[0.07] dark:border-white/[0.07]">
+      <div className="h-6 shrink-0 border-t border-white/[0.08]">
         <canvas
           ref={overviewRef}
           role="slider"

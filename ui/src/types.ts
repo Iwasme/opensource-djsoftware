@@ -122,6 +122,19 @@ export interface LibraryStats {
 }
 
 export type KeyDisplayMode = "both" | "camelot" | "musical";
+export type WaveformColorMode = "rgb" | "3band" | "blue";
+
+export const CDJ_CUE_HEX: Record<TrackColorName, string> = {
+  None: "#e5e5e5",
+  Green: "#22c55e",
+  Red: "#ef4444",
+  Orange: "#f97316",
+  Aqua: "#06b6d4",
+  Blue: "#3b82f6",
+  Purple: "#a855f7",
+  Pink: "#ec4899",
+  Yellow: "#eab308",
+};
 
 export interface TagCategory {
   id: string;
@@ -132,6 +145,7 @@ export interface TagCategory {
 export interface StudioSettings {
   tag_categories: TagCategory[];
   key_display: KeyDisplayMode;
+  waveform_style: WaveformColorMode;
   default_grid_mode: "electronic" | "fluid";
   auto_cue_on_import: "beat1" | "phrases" | "none";
   quantize_snap_default: boolean;
@@ -162,6 +176,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
     },
   ],
   key_display: "both",
+  waveform_style: "rgb",
   default_grid_mode: "electronic",
   auto_cue_on_import: "beat1",
   quantize_snap_default: true,

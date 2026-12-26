@@ -74,6 +74,7 @@ import { JogRing } from "./JogRing";
 import { SettingsView } from "./SettingsView";
 import {
   CAMELOT_MAP,
+  CDJ_CUE_HEX,
   COLOR_ID_MAP,
   DEFAULT_STUDIO_SETTINGS,
   isHarmonicCamelotMatch,
@@ -2358,6 +2359,10 @@ export const App: React.FC = () => {
                     clock={deck.clock}
                     activeLoop={activeLoop}
                     isDark={isDark}
+                    colorMode={studioSettings.waveform_style ?? "rgb"}
+                    onChangeColorMode={(mode) =>
+                      void handleUpdateStudioSettings({ ...studioSettings, waveform_style: mode })
+                    }
                     onSeek={(ms) => deck.seek(ms)}
                   />
                   <JogRing track={activeTrack} clock={deck.clock} isDark={isDark} />
@@ -2431,6 +2436,13 @@ export const App: React.FC = () => {
                     {HOT_CUE_PADS.map((pad) => {
                       const letter = String.fromCharCode(64 + pad);
                       const cue = activeTrack?.cues.find((c) => c.hot_cue === pad);
+                      const cueHex = cue
+                        ? CDJ_CUE_HEX[
+                            cue.color && cue.color !== "None"
+                              ? cue.color
+                              : (HOT_CUE_COLORS[pad - 1] ?? "Green")
+                          ]
+                        : undefined;
                       return (
                         <Tooltip key={pad}>
                           <TooltipTrigger asChild>
@@ -2448,7 +2460,10 @@ export const App: React.FC = () => {
                             >
                               {letter}
                               {cue && (
-                                <span className="led absolute top-[3px] left-1/2 size-[3px] -translate-x-1/2" />
+                                <span
+                                  className="absolute top-[3px] left-1/2 size-[3.5px] -translate-x-1/2 rounded-full"
+                                  style={{ backgroundColor: cueHex }}
+                                />
                               )}
                             </button>
                           </TooltipTrigger>
@@ -2644,6 +2659,7 @@ export const App: React.FC = () => {
                         clock={deckB.clock}
                         activeLoop={null}
                         isDark={isDark}
+                        colorMode={studioSettings.waveform_style ?? "rgb"}
                         onSeek={(ms) => deckB.seek(ms)}
                       />
                     </div>

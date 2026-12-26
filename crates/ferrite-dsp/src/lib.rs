@@ -432,14 +432,30 @@ fn compute_3band_waveform(samples: &[f32], sample_rate: u32) -> WaveformAnalysis
         .map(|col| {
             let start = (col * scroll_3band.len()) / preview_cols;
             let end = (((col + 1) * scroll_3band.len()) / preview_cols).max(start + 1);
-            let slice = &scroll_3band[start.min(scroll_3band.len() - 1)..end.min(scroll_3band.len())];
-            let mut peak = [0u8; 3];
+            let slice =
+                &scroll_3band[start.min(scroll_3band.len() - 1)..end.min(scroll_3band.len())];
+            let mut sum_sq = [0.0f64; 3];
+            let mut max_env = 0.0f64;
             for s in slice {
-                peak[0] = peak[0].max(s[0]);
-                peak[1] = peak[1].max(s[1]);
-                peak[2] = peak[2].max(s[2]);
+                let l = f64::from(s[0]);
+                let m = f64::from(s[1]);
+                let h = f64::from(s[2]);
+                sum_sq[0] += l * l;
+                sum_sq[1] += m * m;
+                sum_sq[2] += h * h;
+                max_env = max_env.max(l.max(m * 0.94).max(h * 0.88));
             }
-            peak
+            let cnt = (slice.len().max(1)) as f64;
+            let rms_l = (sum_sq[0] / cnt).sqrt();
+            let rms_m = (sum_sq[1] / cnt).sqrt();
+            let rms_h = (sum_sq[2] / cnt).sqrt();
+            let max_rms = rms_l.max(rms_m * 0.94).max(rms_h * 0.88).max(1e-6);
+            let gain = max_env / max_rms;
+            [
+                (rms_l * gain).round().clamp(0.0, 255.0) as u8,
+                (rms_m * gain).round().clamp(0.0, 255.0) as u8,
+                (rms_h * gain).round().clamp(0.0, 255.0) as u8,
+            ]
         })
         .collect();
 

@@ -36,15 +36,23 @@ function mulberry32(seed: number) {
 }
 
 /**
- * Generates an authentic mastered club track 3-band spectral profile (4800 frames)
- * with sharp 4/4 kick transients, rolling 16th-note bass groove, off-beat hats,
- * and real DJ arrangement sections (Intro -> Build -> Main Drop -> Breakdown -> Climax -> Outro).
+ * Generates an authentic high-resolution club track 3-band spectral profile (75 Hz scroll +
+ * 600-column RMS-balanced full-track preview, matching Pioneer Rekordbox / CDJ-3000 structure):
+ * - Punchy DJ Intro -> Sub-bass & groove drop at Bar 3 ("Sub in") -> Mid-track Breakdown
+ *   (bass filters out so emerald/amber synths & cyan highs dominate) -> Snare/Riser Build +
+ *   2-beat pre-drop gap -> Climax Drop 2 -> Percussive DJ Mix-Out Outro.
  */
-function makeMasteredWaveform(seed: number, bpm = 136, durationSecs = 24): WaveformAnalysis {
-  const fps = 16;
-  const frames = Math.max(2400, Math.min(5400, durationSecs * fps));
-  const framesPerBeat = (60 / bpm) * (frames / durationSecs);
+function makeMasteredWaveform(seed: number, bpm = 136, durationSecs = 300): WaveformAnalysis {
+  const fps = 75;
+  const frames = Math.max(6000, Math.min(28000, Math.round(durationSecs * fps)));
+  const framesPerBeat = (60 / bpm) * (frames / Math.max(1, durationSecs));
   const rand = mulberry32(seed * 7919 + 104729);
+
+  const subInBar = 2; // Bar 3 (0-indexed barIdx === 2, ~3.53s at 136 BPM -> Cue B "Sub in")
+  const breakStart = 0.43 + ((seed % 3) - 1) * 0.025;
+  const breakEnd = breakStart + 0.165;
+  const buildEnd = breakEnd + 0.055;
+  const gapStart = buildEnd - 0.007;
 
   const scroll: [number, number, number][] = new Array(frames);
 
@@ -52,88 +60,157 @@ function makeMasteredWaveform(seed: number, bpm = 136, durationSecs = 24): Wavef
     const progress = i / frames;
     const beatFloat = i / framesPerBeat;
     const beatIdx = Math.floor(beatFloat);
+    const barIdx = Math.floor(beatIdx / 4);
     const beatPhase = beatFloat - beatIdx; // 0..1 within beat
-    const sixteenthPhase = (beatFloat * 4) % 1;
-    const sixteenthStep = Math.floor((beatFloat * 4) % 16);
+    const sixteenthFloat = beatFloat * 4;
+    const sixteenthIdx = Math.floor(sixteenthFloat);
+    const sixteenthPhase = sixteenthFloat - sixteenthIdx;
+    const sixteenthStep = sixteenthIdx % 16;
 
-    // Arrangement sections
-    const isIntro = progress < 0.14;
-    const isBreakdown = progress >= 0.48 && progress < 0.66;
-    const isBuild = progress >= 0.60 && progress < 0.66;
-    const isOutro = progress >= 0.88;
+    const isEarlyIntro = barIdx < subInBar;
+    const isIntro = progress < 0.11;
+    const isBreakdown = progress >= breakStart && progress < breakEnd;
+    const isBuild = progress >= breakEnd && progress < gapStart;
+    const isPreDropGap = progress >= gapStart && progress < buildEnd;
+    const isClimax = progress >= buildEnd && progress < 0.86;
+    const isOutro = progress >= 0.86;
 
-    const sectionGain = isIntro
-      ? 0.62 + progress * 2.2
-      : isOutro
-        ? Math.max(0.35, 1 - (progress - 0.88) * 5.2)
-        : 1.0;
+    // Realistic PCM audio crest micro-texture so envelope edges look like real audio, never smooth curves
+    const grainL = 0.84 + rand() * 0.2;
+    const grainM = 0.72 + rand() * 0.36;
+    const grainH = 0.66 + rand() * 0.42;
 
-    // 1. Sub / Kick Low Band (20-250 Hz): punchy transient spike + rolling sub tail
-    const kickActive = !isBreakdown;
-    const kickEnv = kickActive ? Math.exp(-beatPhase * 9.5) : 0;
-    const subGroovePattern = [0.2, 0.55, 0.82, 0.68][(sixteenthStep + seed) % 4];
-    const subRoll = kickActive
-      ? subGroovePattern * Math.exp(-sixteenthPhase * 3.2) * (isIntro ? 0.5 : 0.86)
-      : 0.22 * (0.5 + 0.5 * Math.sin(i * 0.02));
-    const microJitterLow = 0.86 + rand() * 0.24;
-    const lowNorm = Math.min(1, Math.max(kickEnv * 0.98, subRoll) * sectionGain * microJitterLow);
+    if (isPreDropGap) {
+      const tail = Math.max(0.06, 1 - (progress - gapStart) / Math.max(0.001, buildEnd - gapStart));
+      scroll[i] = [
+        Math.round(12 * tail),
+        Math.round(118 * tail * grainM),
+        Math.round(168 * tail * grainH),
+      ];
+      continue;
+    }
 
-    // 2. Mid Band (250-2500 Hz): synth stabs, claps on beats 2 & 4, breakdown pads
+    const sectionGain = isEarlyIntro
+      ? 0.82
+      : isIntro
+        ? 0.9 + (progress / 0.11) * 0.06
+        : isOutro
+          ? Math.max(0.48, 0.94 - ((progress - 0.86) / 0.14) * 0.44)
+          : isClimax
+            ? 1.0
+            : 0.95;
+
+    // 1. LOW BAND (20-250 Hz — Meaty 909/Club Kick + Sidechained Rolling Sub-Bass -> Red in RGB / Blue in 3Band)
+    let lowNorm = 0;
+    if (!isBreakdown && !isBuild) {
+      // Fat club kick body: holds solid chest for ~30% of beat before rounded decay
+      const kickBody = Math.exp(-Math.pow(beatPhase * 2.75, 1.42));
+      // Sidechained rolling techno/house sub-bass swells between kicks (ducks slightly at 0.52 for open hat)
+      const sidechainEnv = Math.min(1, Math.pow(beatPhase, 0.65) * 1.45);
+      const hatDuck = beatPhase >= 0.48 && beatPhase < 0.68 ? 0.56 : 1.0;
+      const groovePattern = [0.64, 0.48, 0.72, 0.58][(sixteenthStep + seed) % 4];
+      const subRumble = isEarlyIntro
+        ? 0.16 * Math.exp(-beatPhase * 2.5)
+        : groovePattern * sidechainEnv * hatDuck * (0.86 + 0.14 * Math.exp(-sixteenthPhase * 2.2));
+      lowNorm = Math.min(1, Math.max(kickBody * 0.97, subRumble) * sectionGain * grainL);
+    } else if (isBuild) {
+      const buildProg = (progress - breakEnd) / Math.max(0.001, gapStart - breakEnd);
+      lowNorm = (0.08 + 0.26 * buildProg * Math.exp(-((beatFloat * 2) % 1) * 4.5)) * grainL;
+    } else {
+      // Breakdown: bass filtered out so Emerald-Green mids & Cyan-Blue highs dominate
+      lowNorm = (0.04 + 0.045 * Math.sin(progress * 95)) * grainL;
+    }
+
+    // 2. MID BAND (250-2500 Hz — Snares/Claps, Acid/Chord Stabs, Vocals & Pads -> Green in RGB / Amber in 3Band)
     const isSnareBeat = beatIdx % 2 === 1;
-    const clapEnv = !isIntro && !isBreakdown && isSnareBeat ? Math.exp(-beatPhase * 13) * 0.85 : 0;
-    const stabStep = ((sixteenthStep * 3 + seed) % 8) === 0 || sixteenthStep === 6 || sixteenthStep === 12;
-    const stabEnv = stabStep ? Math.exp(-sixteenthPhase * 4.5) * 0.76 : 0.28;
-    const padSwell = isBreakdown
-      ? 0.52 + 0.34 * Math.sin(((progress - 0.48) / 0.18) * Math.PI)
-      : 0.18;
-    const buildSnareRoll = isBuild ? Math.exp(-((beatFloat * 8) % 1) * 5) * 0.78 : 0;
-    const microJitterMid = 0.78 + rand() * 0.36;
+    const clapTransient =
+      !isEarlyIntro && !isBreakdown && isSnareBeat
+        ? Math.exp(-Math.pow(beatPhase * 4.6, 1.2)) * 0.86
+        : 0;
+    const phraseMod = 0.76 + 0.24 * Math.sin((barIdx / 8) * Math.PI);
+    const stabActive =
+      !isOutro &&
+      !isEarlyIntro &&
+      (((sixteenthStep * 3 + seed + (barIdx % 4)) % 5 === 0) ||
+        sixteenthStep === 3 ||
+        sixteenthStep === 11 ||
+        sixteenthStep === 14);
+    const synthStab = stabActive
+      ? Math.exp(-sixteenthPhase * 2.8) * (isClimax ? 0.82 : isIntro ? 0.56 : 0.74) * phraseMod
+      : 0.22 * phraseMod;
+    const breakdownPad = isBreakdown
+      ? (0.52 + 0.4 * Math.sin(((progress - breakStart) / (breakEnd - breakStart)) * Math.PI)) *
+        (0.78 + 0.22 * Math.sin(beatFloat * 2.0 + sixteenthPhase))
+      : 0;
+    const buildProg = isBuild ? (progress - breakEnd) / Math.max(0.001, gapStart - breakEnd) : 0;
+    const snareRollRate = buildProg < 0.45 ? 2 : buildProg < 0.78 ? 4 : 8;
+    const buildSnare = isBuild
+      ? Math.exp(-((beatFloat * snareRollRate) % 1) * 3.8) * (0.54 + 0.44 * buildProg)
+      : 0;
     const midNorm = Math.min(
       1,
-      Math.max(clapEnv, stabEnv, padSwell, buildSnareRoll) * sectionGain * microJitterMid
+      Math.max(clapTransient, synthStab, breakdownPad, buildSnare) * sectionGain * grainM
     );
 
-    // 3. High Band (2.5-20 kHz): crisp off-beat 909 open hi-hat + 16th shaker ticks
-    const offbeatDist = beatPhase >= 0.48 ? beatPhase - 0.5 : 1;
+    // 3. HIGH BAND (2.5-20 kHz — Crisp Off-Beat 909 Open Hat, 16th Shakers & Risers -> Blue/Cyan in RGB / White in 3Band)
+    const offbeatPhase = beatPhase >= 0.47 ? beatPhase - 0.47 : -1;
     const openHat =
-      !isBreakdown && offbeatDist >= -0.02 && offbeatDist < 0.32
-        ? Math.exp(-Math.max(0, offbeatDist) * 10.5) * 0.92
+      !isBreakdown && offbeatPhase >= 0 && offbeatPhase < 0.34
+        ? Math.exp(-offbeatPhase * 6.8) * (isClimax ? 0.82 : 0.74)
         : 0;
-    const closedHat = !isBreakdown ? Math.exp(-sixteenthPhase * 14) * (0.34 + 0.22 * (sixteenthStep % 2)) : 0.16;
-    const riserNoise = isBuild ? ((progress - 0.6) / 0.06) * 0.85 : 0;
-    const microJitterHigh = 0.72 + rand() * 0.45;
+    const sixteenthShaker = !isBreakdown
+      ? Math.exp(-sixteenthPhase * 6.5) * (0.28 + 0.22 * ((sixteenthStep + 1) % 2))
+      : 0.24 * Math.exp(-sixteenthPhase * 6.0);
+    const crashOnPhrase =
+      barIdx % 8 === 0 && beatIdx % 4 === 0 && !isBreakdown
+        ? Math.exp(-beatPhase * 1.9) * 0.84
+        : 0;
+    const noiseRiser = isBuild ? (0.42 + 0.56 * buildProg) : 0;
+    const breakdownAir = isBreakdown
+      ? (0.3 + 0.42 * Math.abs(Math.sin(sixteenthFloat * 0.9))) * breakdownPad
+      : 0;
     const highNorm = Math.min(
       1,
-      Math.max(openHat, closedHat, riserNoise) * sectionGain * microJitterHigh
+      Math.max(openHat, sixteenthShaker, crashOnPhrase, noiseRiser, breakdownAir) *
+        sectionGain *
+        grainH
     );
 
     scroll[i] = [
-      Math.round(Math.max(10, lowNorm * 255)),
-      Math.round(Math.max(8, midNorm * 245)),
-      Math.round(Math.max(6, highNorm * 240)),
+      Math.round(Math.max(4, Math.min(255, lowNorm * 255))),
+      Math.round(Math.max(4, Math.min(255, midNorm * 252))),
+      Math.round(Math.max(4, Math.min(255, highNorm * 248))),
     ];
   }
 
-  const previewCols = 240;
+  // RMS-balanced peak-envelope 600-col preview so drops stay rich Red/Amber and breakdowns vivid Green/Cyan
+  const previewCols = 600;
   const preview: [number, number, number][] = new Array(previewCols);
   for (let c = 0; c < previewCols; c++) {
     const start = Math.floor((c * frames) / previewCols);
     const end = Math.max(start + 1, Math.floor(((c + 1) * frames) / previewCols));
-    let lSum = 0;
-    let mSum = 0;
-    let hSum = 0;
-    let lPeak = 0;
+    let sqL = 0;
+    let sqM = 0;
+    let sqH = 0;
+    let maxEnv = 0;
     for (let k = start; k < end; k++) {
-      lSum += scroll[k][0];
-      mSum += scroll[k][1];
-      hSum += scroll[k][2];
-      if (scroll[k][0] > lPeak) lPeak = scroll[k][0];
+      const [lv, mv, hv] = scroll[k];
+      sqL += lv * lv;
+      sqM += mv * mv;
+      sqH += hv * hv;
+      const env = Math.max(lv, mv * 0.94, hv * 0.88);
+      if (env > maxEnv) maxEnv = env;
     }
     const cnt = end - start;
+    const rL = Math.sqrt(sqL / cnt);
+    const rM = Math.sqrt(sqM / cnt);
+    const rH = Math.sqrt(sqH / cnt);
+    const maxR = Math.max(1, rL, rM * 0.94, rH * 0.88);
+    const gain = maxEnv / maxR;
     preview[c] = [
-      Math.round(lPeak * 0.6 + (lSum / cnt) * 0.4),
-      Math.round(mSum / cnt),
-      Math.round(hSum / cnt),
+      Math.min(255, Math.round(rL * gain)),
+      Math.min(255, Math.round(rM * gain)),
+      Math.min(255, Math.round(rH * gain)),
     ];
   }
 
@@ -1103,8 +1180,8 @@ export const FerriteApi = {
       const ch1 = audioBuf.numberOfChannels > 1 ? audioBuf.getChannelData(1) : ch0;
       const totalSamples = ch0.length;
 
-      // 1. Real 3-Band Time-Domain Filter Bank Waveform (~3600 scroll frames + 240 preview cols)
-      const targetFrames = Math.max(1200, Math.min(4800, durationSecs * 16));
+      // 1. Real 3-Band Time-Domain Filter Bank Waveform (~60fps scroll frames + 600 preview cols)
+      const targetFrames = Math.max(4800, Math.min(22000, durationSecs * 56));
       const hop = Math.max(1, Math.floor(totalSamples / targetFrames));
       const scroll: [number, number, number][] = new Array(targetFrames);
       let lp = 0;
@@ -1152,7 +1229,7 @@ export const FerriteApi = {
         ];
       }
 
-      const previewCols = 240;
+      const previewCols = 600;
       const preview: [number, number, number][] = new Array(previewCols);
       for (let c = 0; c < previewCols; c++) {
         const s0 = Math.floor((c * targetFrames) / previewCols);

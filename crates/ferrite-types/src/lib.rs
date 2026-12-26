@@ -491,12 +491,19 @@ pub struct TagCategory {
     pub tags: Vec<String>,
 }
 
+fn default_waveform_style() -> String {
+    "rgb".to_string()
+}
+
 /// Persisted user preferences & custom DJ tag taxonomy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StudioSettings {
     pub tag_categories: Vec<TagCategory>,
     /// `"both"` (`8A Am`), `"camelot"` (`8A`), or `"musical"` (`Am`)
     pub key_display: String,
+    /// `"rgb"` (Rekordbox/Serato Red-Green-Blue), `"3band"` (CDJ-3000 Blue-Amber-White), or `"blue"` (Classic CDJ Blue)
+    #[serde(default = "default_waveform_style")]
+    pub waveform_style: String,
     /// `"electronic"` or `"fluid"`
     pub default_grid_mode: String,
     /// `"beat1"`, `"phrases"`, or `"none"`
@@ -546,6 +553,7 @@ impl Default for StudioSettings {
                 },
             ],
             key_display: "both".to_string(),
+            waveform_style: "rgb".to_string(),
             default_grid_mode: "electronic".to_string(),
             auto_cue_on_import: "beat1".to_string(),
             quantize_snap_default: true,

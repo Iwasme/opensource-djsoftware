@@ -488,18 +488,20 @@
     background: var(--phosphor);
   }
 
-  /* Waveform & platter display: flat subtle neutral surface with whisper 0.5px/1px edge (Rule 7.2) */
+  /* Waveform & platter display: authentic high-contrast dark CDJ OLED screen in both themes
+     so RGB (Red/Green/Blue), 3Band (Blue/Amber/White), red downbeat ticks, and colored cues
+     maintain 100% club-familiar legibility in both Dark and Light modes. */
   .oled {
     position: relative;
     overflow: hidden;
     border-radius: 10px;
-    background: #f8f8f7;
-    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.055);
+    background: #08090c;
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.16);
   }
 
   .dark .oled {
-    background: #080808;
-    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.055);
+    background: #08090b;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.065);
   }
 
   .oled-grid {

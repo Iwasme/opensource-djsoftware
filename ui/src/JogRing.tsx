@@ -83,22 +83,22 @@ export const JogRing: React.FC<JogRingProps> = ({ track, clock, isDark }) => {
       ctx.translate(width / 2, height / 2);
 
       ctx.lineWidth = u;
-      ctx.strokeStyle = isDark ? "rgba(255,255,255,0.32)" : "rgba(23,23,23,0.26)";
+      ctx.strokeStyle = "rgba(255,255,255,0.3)";
       ctx.beginPath();
       ctx.arc(0, 0, radius * 0.2, 0, TAU);
       ctx.stroke();
-      ctx.strokeStyle = isDark ? "rgba(255,255,255,0.075)" : "rgba(23,23,23,0.075)";
+      ctx.strokeStyle = "rgba(255,255,255,0.08)";
       ctx.beginPath();
       ctx.arc(0, 0, radius * 0.28, 0, TAU);
       ctx.stroke();
 
       const size = radius * 0.1;
       const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, radius * 0.27);
-      halo.addColorStop(0, `rgba(228,72,22,${(isDark ? 0.22 : 0.16) + levels[0] * 0.45})`);
-      halo.addColorStop(1, "rgba(228,72,22,0)");
+      halo.addColorStop(0, `rgba(239,68,68,${0.22 + levels[0] * 0.45})`);
+      halo.addColorStop(1, "rgba(239,68,68,0)");
       ctx.fillStyle = halo;
       ctx.fillRect(-radius * 0.27, -radius * 0.27, radius * 0.54, radius * 0.54);
-      ctx.fillStyle = isDark ? "#ff5a26" : "#e44816";
+      ctx.fillStyle = "#ef4444";
       ctx.beginPath();
       ctx.roundRect(-size / 2, -size / 2, size, size, size * 0.22);
       ctx.fill();
@@ -106,14 +106,14 @@ export const JogRing: React.FC<JogRingProps> = ({ track, clock, isDark }) => {
       // Everything from here on is on the platter.
       ctx.rotate((still ? 0 : (ms / REVOLUTION_MS) * TAU) - Math.PI / 2);
 
-      ctx.strokeStyle = isDark ? "rgba(255,255,255,0.36)" : "rgba(23,23,23,0.28)";
+      ctx.strokeStyle = "rgba(255,255,255,0.36)";
       ctx.setLineDash([1.5 * u, 3 * u]);
       ctx.beginPath();
       ctx.arc(0, 0, radius * 0.58, 0, TAU);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.fillStyle = isDark ? "#fb923c" : "#e44816";
+      ctx.fillStyle = "#ffffff";
       ctx.beginPath();
       ctx.arc(radius * 0.58, 0, 2.25 * u, 0, TAU);
       ctx.fill();
@@ -122,7 +122,7 @@ export const JogRing: React.FC<JogRingProps> = ({ track, clock, isDark }) => {
       const reach = radius - inner;
       ctx.lineWidth = 1.65 * u;
       ctx.lineCap = "round";
-      ctx.strokeStyle = isDark ? "rgba(242,242,240,0.84)" : "rgba(23,23,23,0.76)";
+      ctx.strokeStyle = "rgba(242,242,240,0.84)";
       ctx.beginPath();
       for (let bar = 0; bar < BARS; bar++) {
         const level =
@@ -175,13 +175,13 @@ export const JogRing: React.FC<JogRingProps> = ({ track, clock, isDark }) => {
   }, [clock, track, isDark]);
 
   return (
-    <div className="relative hidden h-full w-[158px] shrink-0 border-s border-black/[0.055] text-[11px] font-medium text-neutral-500 tabular-nums min-[900px]:block dark:border-white/[0.055] dark:text-neutral-500">
+    <div className="relative hidden h-full w-[154px] shrink-0 border-s border-white/[0.08] text-[11px] font-medium text-neutral-400 tabular-nums min-[900px]:block">
       <canvas
         ref={canvasRef}
         className="block size-full cursor-grab touch-none active:cursor-grabbing"
       />
       <span className="pointer-events-none absolute start-2.5 bottom-2">
-        Bar <span ref={positionRef} className="text-phosphor-ink" />
+        Bar <span ref={positionRef} className="text-neutral-200" />
       </span>
       <span className="pointer-events-none absolute end-2.5 bottom-2">
         {track ? `${(track.sample_rate / 1000).toFixed(1)} kHz` : ""}
